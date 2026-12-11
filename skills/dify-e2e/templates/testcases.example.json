@@ -1,0 +1,48 @@
+{
+  "workflow": "my_workflow",
+  "cases": [
+    {
+      "case_id": "N-01",
+      "description": "Happy path: plain text input",
+      "inputs": {
+        "query": "Summarize the attached contract",
+        "max_items": 5
+      },
+      "expected": {
+        "status": "succeeded",
+        "outputs": {
+          "result": {"type": "string", "len_gte": 1},
+          "items": {"type": "array", "len_lte": 5},
+          "items.0.name": {"exists": true},
+          "score": {"gte": 0, "lte": 1},
+          "category": {"in": ["A", "B"]},
+          "summary": {"contains": "contract", "not_contains": "ERROR"}
+        }
+      },
+      "expect_nodes": ["Parse response"]
+    },
+    {
+      "case_id": "F-01",
+      "description": "File input is uploaded from e2e/input/ before the run",
+      "inputs": {
+        "document": {"type": "document", "transfer_method": "local_file", "local_path": "sample.pdf"},
+        "attachments": [
+          {"type": "image", "transfer_method": "local_file", "local_path": "photo.png"}
+        ]
+      },
+      "expected": {
+        "outputs": {"extracted.title": {"regex": "^Sample"}}
+      }
+    },
+    {
+      "case_id": "E-01",
+      "description": "Invalid input takes the error branch",
+      "inputs": {"query": ""},
+      "expected": {
+        "status": "succeeded",
+        "outputs": {"error": {"exists": true}, "result": {"exists": false}}
+      },
+      "expect_nodes_absent": ["Call LLM"]
+    }
+  ]
+}

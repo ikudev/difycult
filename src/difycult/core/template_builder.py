@@ -1,0 +1,368 @@
+"""Building blocks for generator scripts that write a workflow's template.yml in Python.
+
+Hand-editing a large template.yml gets error-prone. A workflow can instead own a small
+`workflows/<wf>/make_template.py` that describes the graph in code and calls these helpers:
+
+    from difycult.core.template_builder import Graph, ref, env, load_tool_shapes, run
+
+    def main():
+        g = Graph(id_prefix="1797", tools=load_tool_shapes([OUT]), model=MODEL)
+        start = g.add(1, {...start node data...}, x=80, y=200)
+        n1 = g.code(2, "Parse", "parse", [("raw", [start, "text"], "string")], {"items": "array[object]"}, x=380, y=200)
+        g.connect(start, n1)
+        ...
+        dsl = {..., "workflow": {..., "graph": {"edges": g.edges, "nodes": g.nodes,
+                                                 "viewport": apply_layout(g.nodes, LAYOUT, default_viewport)}}}
+        dump_template(dsl, OUT)
+
+    if __name__ == "__main__":
+        run(main, layout_path=LAYOUT)       # adds --layout-from <studio export.yml>
+
+Node ids are `<id_prefix><num:09d>`, so they stay stable across regenerations (unpack maps files by id).
+Layout (positions, sizes, viewport) can be taken from a Dify Studio export via layout.json, so the
+canvas arrangement made in Studio survives regeneration. Standard library + PyYAML only.
+"""
+import argparse
+import copy
+import json
+import os
+from typing import Callable, Iterable, Optional
+
+import yaml
+
+from difycult.core.config import BlockDumper
+
+LAYOUT_KEYS = ("position", "positionAbsolute", "width", "height")
+# UI/runtime-only keys dropped when a tool node is used as a shape to copy.
+_TOOL_SHAPE_DROP = ("provider_icon", "provider_icon_dark", "selected", "isInIteration", "iteration_id")
+
+
+# --------------------------------------------------------------------------- references
+
+def ref(node_id: str, var: str) -> str:
+    """Text reference to a node output, for prompts / templates / tool parameters."""
+    return "{{#" + node_id + "." + var + "#}}"
+
+
+def env(name: str) -> str:
+    """Text reference to a workflow environment variable."""
+    return "{{#env." + name + "#}}"
+
+
+def inline_schema(schema: dict) -> dict:
+    """Inline `$defs` / `$ref` so a JSON schema is accepted as an LLM structured_output schema."""
+    defs = schema.get("$defs") or {}
+
+    def resolve(obj):
+        if isinstance(obj, dict):
+            if "$ref" in obj:
+                return resolve(copy.deepcopy(defs[obj["$ref"].split("/")[-1]]))
+            return {k: resolve(v) for k, v in obj.items() if k != "$defs"}
+        if isinstance(obj, list):
+            return [resolve(x) for x in obj]
+        return obj
+
+    return resolve(schema)
+
+
+# --------------------------------------------------------------------------- inputs
+
+def load_dsl(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def load_tool_shapes(paths: Iterable[str]) -> dict:
+    """Collect tool-node `data` blocks by tool_name from existing DSL files (missing files are skipped).
+
+    Plugin tool nodes carry provider ids, parameter schemas and plugin versions that are impractical to
+    write by hand, so generators copy them from a DSL where the tool was added in Studio once (often
+    the workflow's own previous template.yml). Later paths override earlier ones.
+    """
+    tools = {}
+    for path in paths:
+        if not path or not os.path.isfile(path):
+            continue
+        for n in load_dsl(path)["workflow"]["graph"]["nodes"]:
+            if n["data"].get("type") == "tool":
+                data = copy.deepcopy(n["data"])
+                for k in _TOOL_SHAPE_DROP:
+                    data.pop(k, None)
+                tools[data["tool_name"]] = data
+    return tools
+
+
+def env_variables(entries: Iterable[tuple], namespace: str, values: Optional[dict] = None) -> list:
+    """Workflow environment_variables entries with stable ids.
+
+    entries: (name, description) pairs. values: non-secret defaults to commit (e.g. {"MODE": "none"});
+    everything else is '' and gets injected from .env by `difycult build`.
+    """
+    import uuid
+
+    values = values or {}
+    return [
+        {
+            "description": desc,
+            "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{namespace}/{name}")),
+            "name": name,
+            "selector": ["env", name],
+            "value": values.get(name, ""),
+            "value_type": "string",
+        }
+        for name, desc in entries
+    ]
+
+
+# --------------------------------------------------------------------------- graph
+
+class Graph:
+    """Nodes + edges of a Dify workflow graph, with factories for the common node types."""
+
+    # Tool parameters whose string values are fixed choices (constant) rather than text (mixed).
+    CONSTANT_STRING_PARAMS = ("file_type", "mode", "convert_to", "export_format")
+
+    def __init__(self, id_prefix: str, tools: Optional[dict] = None, model: Optional[dict] = None):
+        self.id_prefix = str(id_prefix)
+        self.tools = tools or {}
+        self.model = model
+        self.nodes = []
+        self.edges = []
+        self.by_id = {}
+
+    def nid(self, num: int) -> str:
+        return f"{self.id_prefix}{num:09d}"
+
+    def add(self, num, data: dict, x: float, y: float, width: int = 242, height: int = 90,
+            parent_id: Optional[str] = None, node_type: str = "custom", z_index: Optional[int] = None) -> str:
+        """Add a node. `num` is an int (id = prefix + num) or a full id string. Returns the node id."""
+        nid = self.nid(num) if isinstance(num, int) else str(num)
+        if nid in self.by_id:
+            raise ValueError(f"duplicate node id {nid} ({data.get('title')})")
+        node = {
+            "data": data,
+            "height": height,
+            "id": nid,
+            "position": {"x": x, "y": y},
+            "positionAbsolute": {"x": x, "y": y},
+            "selected": False,
+            "sourcePosition": "right",
+            "targetPosition": "left",
+            "type": node_type,
+            "width": width,
+        }
+        if parent_id:
+            node["parentId"] = parent_id
+            node["zIndex"] = 1002 if z_index is None else z_index
+            data["isInIteration"] = True
+            if data.get("type") != "iteration-start":
+                data["iteration_id"] = parent_id
+        elif z_index is not None:
+            node["zIndex"] = z_index
+        self.nodes.append(node)
+        self.by_id[nid] = node
+        return nid
+
+    def connect(self, src: str, dst: str, src_handle: str = "source", iteration_id: Optional[str] = None) -> None:
+        """Add an edge. For if-else sources, src_handle is the case_id ('true', ..., or 'false' for else)."""
+        edata = {
+            "isInIteration": bool(iteration_id),
+            "isInLoop": False,
+            "sourceType": self.by_id[src]["data"]["type"],
+            "targetType": self.by_id[dst]["data"]["type"],
+        }
+        if iteration_id:
+            edata["iteration_id"] = iteration_id
+        self.edges.append({
+            "data": edata,
+            "id": f"{src}-{src_handle}-{dst}-target",
+            "source": src,
+            "sourceHandle": src_handle,
+            "target": dst,
+            "targetHandle": "target",
+            "type": "custom",
+            "zIndex": 1002 if iteration_id else 0,
+        })
+
+    # ---- node factories (each returns the new node id)
+
+    def tool(self, num, tool_name: str, title: str, params: dict, configs: Optional[dict] = None,
+             x: float = 0, y: float = 0, parent_id: Optional[str] = None) -> str:
+        """Plugin tool node copied from a shape in `tools` (see load_tool_shapes).
+
+        params values: a list -> variable selector; a str containing {{#...#}} -> mixed text;
+        anything else -> constant (strings in CONSTANT_STRING_PARAMS) or mixed text (other strings).
+        """
+        if tool_name not in self.tools:
+            raise KeyError(f"no tool shape for '{tool_name}'; add the tool once in Studio and pass that DSL to load_tool_shapes")
+        data = copy.deepcopy(self.tools[tool_name])
+        data["title"] = title
+        tp = data["tool_parameters"]
+        for k, v in params.items():
+            if isinstance(v, list):
+                tp[k] = {"type": "variable", "value": v}
+            elif isinstance(v, str) and "{{#" in v:
+                tp[k] = {"type": "mixed", "value": v}
+            else:
+                constant = not isinstance(v, str) or k in self.CONSTANT_STRING_PARAMS
+                tp[k] = {"type": "constant" if constant else "mixed", "value": v}
+        for k, v in (configs or {}).items():
+            data["tool_configurations"][k] = {"type": "constant", "value": v}
+        return self.add(num, data, x, y, parent_id=parent_id)
+
+    def code(self, num, title: str, file: str, variables: list, outputs: dict, x: float = 0, y: float = 0,
+             parent_id: Optional[str] = None, default: Optional[dict] = None) -> str:
+        """Code node backed by nodes/<file>.py.
+
+        variables: [(arg_name, value_selector, value_type)] in main()'s argument order.
+        outputs: {name: type}. default: {output: value} -> on error, continue with these values.
+        """
+        data = {
+            "code": f"@file:nodes/{file}.py",
+            "code_language": "python3",
+            "desc": "",
+            "outputs": {k: {"children": None, "type": t} for k, t in outputs.items()},
+            "selected": False,
+            "title": title,
+            "type": "code",
+            "variables": [{"value_selector": sel, "value_type": t, "variable": name} for name, sel, t in variables],
+        }
+        if default is not None:
+            data["error_strategy"] = "default-value"
+            data["default_value"] = [{"key": k, "type": outputs[k], "value": v} for k, v in default.items()]
+        return self.add(num, data, x, y, height=52, parent_id=parent_id)
+
+    def document_extractor(self, num, title: str, source_id: str, x: float = 0, y: float = 0,
+                           parent_id: Optional[str] = None, safe_default: bool = False) -> str:
+        """Document extractor reading `<source_id>.files` (array). safe_default: on error, text = []."""
+        data = {
+            "desc": "",
+            "is_array_file": True,
+            "selected": False,
+            "title": title,
+            "type": "document-extractor",
+            "variable_selector": [source_id, "files"],
+        }
+        if safe_default:
+            data["error_strategy"] = "default-value"
+            data["default_value"] = [{"key": "text", "type": "array[string]", "value": []}]
+        return self.add(num, data, x, y, parent_id=parent_id)
+
+    def if_else(self, num, title: str, cases: list, x: float = 0, y: float = 0,
+                parent_id: Optional[str] = None) -> str:
+        """If/else node. Connect each case with src_handle=<case_id>, the else branch with 'false'."""
+        data = {"cases": cases, "desc": "", "selected": False, "title": title, "type": "if-else"}
+        return self.add(num, data, x, y, height=120, parent_id=parent_id)
+
+    def llm(self, num, title: str, system_text: str, user_text: str, x: float = 0, y: float = 0,
+            parent_id: Optional[str] = None, schema: Optional[dict] = None, vision_selector: Optional[list] = None,
+            model: Optional[dict] = None) -> str:
+        """LLM node (system + user prompt). On error it continues with text '{}' (schema) or ''.
+
+        schema: enables structured output. vision_selector: file selector to send as images.
+        model: overrides the Graph's default model.
+        """
+        model = model or self.model
+        if model is None:
+            raise ValueError("llm(): pass model= or create Graph(model=...)")
+        n = num if isinstance(num, int) else 0
+        data = {
+            "context": {"enabled": False, "variable_selector": []},
+            "default_value": [{"key": "text", "type": "string", "value": "{}" if schema is not None else ""}],
+            "desc": "",
+            "error_strategy": "default-value",
+            "model": model,
+            "prompt_template": [
+                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000001", "role": "system", "text": system_text},
+                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000002", "role": "user", "text": user_text},
+            ],
+            "selected": False,
+        }
+        if schema is not None:
+            data["structured_output"] = {"schema": schema}
+            data["structured_output_enabled"] = True
+        data.update({
+            "title": title,
+            "type": "llm",
+            "variables": [],
+            "vision": {
+                "configs": {"detail": "high", "variable_selector": vision_selector} if vision_selector else {},
+                "enabled": bool(vision_selector),
+            },
+        })
+        return self.add(num, data, x, y, height=130, parent_id=parent_id)
+
+
+# --------------------------------------------------------------------------- layout
+
+def extract_layout(export_path: str, layout_path: str) -> None:
+    """Save node positions/sizes and the viewport of a Dify Studio export to layout_path (JSON)."""
+    graph = load_dsl(export_path)["workflow"]["graph"]
+    layout = {
+        "source": os.path.basename(export_path),
+        "viewport": graph.get("viewport"),
+        "nodes": {
+            str(n["id"]): {"title": n["data"].get("title", ""), **{k: n[k] for k in LAYOUT_KEYS if k in n}}
+            for n in graph["nodes"]
+        },
+    }
+    with open(layout_path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(layout, f, ensure_ascii=False, indent=1, sort_keys=True)
+        f.write("\n")
+    print(f"[layout] {len(layout['nodes'])} nodes from {export_path} -> {layout_path}")
+
+
+def apply_layout(nodes: list, layout_path: str, default_viewport: dict) -> dict:
+    """Override node positions/sizes from layout_path if it exists; return the viewport to use.
+
+    Nodes missing from the layout (e.g. newly added ones) keep the coordinates given in the script.
+    """
+    if not os.path.isfile(layout_path):
+        return default_viewport
+    with open(layout_path, encoding="utf-8") as f:
+        layout = json.load(f)
+    saved = layout.get("nodes", {})
+    applied = 0
+    for node in nodes:
+        entry = saved.get(node["id"])
+        if entry:
+            node.update({k: entry[k] for k in LAYOUT_KEYS if k in entry})
+            applied += 1
+    ids = {n["id"] for n in nodes}
+    stale = [f"{i} {v.get('title', '')}" for i, v in saved.items() if i not in ids]
+    print(f"[layout] {os.path.basename(layout_path)} applied to {applied}/{len(nodes)} nodes"
+          + (f"; {len(nodes) - applied} use the script's x/y" if applied < len(nodes) else ""))
+    if stale:
+        print(f"[layout] {len(stale)} entries in {os.path.basename(layout_path)} match no node: {', '.join(stale)}")
+    return layout.get("viewport") or default_viewport
+
+
+# --------------------------------------------------------------------------- output
+
+class TemplateDumper(BlockDumper):
+    """template.yml style: indented block lists, double quotes when quoting is needed,
+    literal blocks (|) for multi-line strings, no wrapping of one-line strings."""
+
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+    def choose_scalar_style(self):
+        style = super().choose_scalar_style()
+        return '"' if style == "'" else style
+
+
+def dump_template(dsl: dict, out_path: str, sort_keys: bool = False) -> None:
+    """Write the DSL. sort_keys=True orders every mapping like Dify's own exports do."""
+    with open(out_path, "w", encoding="utf-8", newline="\n") as f:
+        yaml.dump(dsl, f, Dumper=TemplateDumper, allow_unicode=True, sort_keys=sort_keys, width=4096)
+
+
+def run(main: Callable[[], None], layout_path: str, description: str = "Generate template.yml.") -> None:
+    """Entry point for make_template.py: optional --layout-from <export.yml>, then main()."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--layout-from", metavar="DSL_YML",
+                        help="Dify Studio export whose node layout is saved to layout.json before generating")
+    args = parser.parse_args()
+    if args.layout_from:
+        extract_layout(args.layout_from, layout_path)
+    main()

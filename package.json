@@ -1,0 +1,22 @@
+{
+  "name": "difycult",
+  "version": "0.1.0",
+  "description": "Agent skills for difycult — CLI toolkit for developing, testing, and syncing Dify workflows as code",
+  "files": [
+    "skills",
+    "README.md"
+  ],
+  "keywords": [
+    "dify",
+    "difycult",
+    "agent-skills",
+    "claude-code",
+    "workflow",
+    "dsl"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ikudev/difycult.git"
+  },
+  "license": "MIT"
+}
