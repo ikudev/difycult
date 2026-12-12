@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Test Report: &lt;workflow_name&gt;</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#f8fafc, #0f172a);
+      --surface: light-dark(#ffffff, #1e293b);
+      --surface-alt: light-dark(#f1f5f9, #273449);
+      --text: light-dark(#0f172a, #f1f5f9);
+      --muted: light-dark(#475569, #94a3b8);
+      --border: light-dark(#cbd5e1, #334155);
+      --header-bg: light-dark(#1e293b, #0b1220);
+      --header-text: #f8fafc;
+      --code-bg: light-dark(#e2e8f0, #334155);
+      --badge-pass-bg: light-dark(#dcfce7, #14532d);
+      --badge-pass-fg: light-dark(#166534, #bbf7d0);
+      --badge-fail-bg: light-dark(#fee2e2, #7f1d1d);
+      --badge-fail-fg: light-dark(#991b1b, #fecaca);
+      --badge-partial-bg: light-dark(#fef3c7, #78350f);
+      --badge-partial-fg: light-dark(#92400e, #fde68a);
+      --badge-neutral-bg: light-dark(#e2e8f0, #334155);
+      --badge-neutral-fg: light-dark(#1e293b, #e2e8f0);
+      --accent: light-dark(#2563eb, #60a5fa);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 2rem 1.25rem;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+      background-color: var(--bg);
+      color: var(--text);
+    }
+
+    main {
+      max-inline-size: 1120px;
+      margin-inline: auto;
+      display: grid;
+      gap: 1.5rem;
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+    }
+
+    header.card {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    h1 {
+      margin: 0 0 0.25rem;
+      font-size: 1.5rem;
+      line-height: 1.25;
+    }
+
+    h2 {
+      margin: 0 0 0.85rem;
+      font-size: 1.15rem;
+    }
+
+    h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1rem;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85em;
+      background-color: var(--code-bg);
+      padding: 0.12em 0.38em;
+      border-radius: 4px;
+    }
+
+    .meta-grid, .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 0.75rem;
+    }
+
+    .meta-item, .kpi-card {
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem 0.85rem;
+    }
+
+    .meta-label, .kpi-label {
+      display: block;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .meta-value {
+      font-weight: 600;
+      font-size: 0.92rem;
+      word-break: break-word;
+    }
+
+    .kpi-value {
+      display: block;
+      font-size: 1.4rem;
+      font-weight: 700;
+      margin-top: 0.15rem;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.22rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .badge-pass { background-color: var(--badge-pass-bg); color: var(--badge-pass-fg); }
+    .badge-fail { background-color: var(--badge-fail-bg); color: var(--badge-fail-fg); }
+    .badge-partial { background-color: var(--badge-partial-bg); color: var(--badge-partial-fg); }
+    .badge-neutral { background-color: var(--badge-neutral-bg); color: var(--badge-neutral-fg); }
+
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(560px, 75vh);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background-color: var(--surface);
+    }
+
+    .table-wrapper:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.9rem;
+    }
+
+    caption {
+      text-align: left;
+      font-weight: 600;
+      padding: 0.65rem 0.85rem;
+      background-color: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+    }
+
+    th, td {
+      padding: 0.6rem 0.85rem;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+    }
+
+    th:last-child, td:last-child {
+      border-right: none;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    thead th {
+      background-color: var(--header-bg);
+      color: var(--header-text);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    tbody th[scope="row"] {
+      background-color: var(--surface-alt);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .failure-card {
+      background-color: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--badge-fail-fg);
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+    }
+
+    .failure-card + .failure-card {
+      margin-top: 0.85rem;
+    }
+
+    .failure-card dl {
+      margin: 0.4rem 0 0;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.3rem 0.85rem;
+    }
+
+    .failure-card dt {
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .failure-card dd {
+      margin: 0;
+    }
+
+    ul.clean-list {
+      margin: 0.25rem 0 0;
+      padding-left: 1.25rem;
+    }
+
+    ul.clean-list li + li {
+      margin-top: 0.4rem;
+    }
+
+    @media print {
+      :root {
+        color-scheme: light;
+      }
+
+      body {
+        background: #ffffff;
+        color: #000000;
+        padding: 0;
+      }
+
+      .card, .meta-item, .kpi-card, .failure-card, .table-wrapper, caption, tbody th[scope="row"] {
+        background: #ffffff;
+        color: #000000;
+      }
+
+      thead th {
+        background: #e2e8f0;
+        color: #000000;
+      }
+
+      .table-wrapper {
+        overflow: visible;
+        max-block-size: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="card">
+      <div class="header-top">
+        <div>
+          <h1>Test Report: <code>&lt;workflow_name&gt;</code></h1>
+          <p class="subtitle">Combined summary of <code>difycult check</code> and <code>difycult e2e</code> execution</p>
+        </div>
+        <!-- Use badge-pass for PASS, badge-fail for FAIL, badge-partial for PARTIAL -->
+        <span class="badge badge-pass">PASS / FAIL / PARTIAL</span>
+      </div>
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">Workflow</span>
+          <span class="meta-value"><code>&lt;workflow_name&gt;</code></span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Commit</span>
+          <span class="meta-value"><code>&lt;short_sha&gt;</code></span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Executed At</span>
+          <span class="meta-value">&lt;YYYY-MM-DDTHH:MM:SS&gt;</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">API Base</span>
+          <span class="meta-value"><code>&lt;DIFY_BASE_URL&gt;</code></span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Run Directory</span>
+          <span class="meta-value"><code>e2e/output/run_&lt;timestamp&gt;/</code></span>
+        </div>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>Local Quality Gate (<code>difycult check</code>)</h2>
+      <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="quality-gate-caption">
+        <table>
+          <caption id="quality-gate-caption">Unit Tests, Static Lint, and DSL Build</caption>
+          <thead>
+            <tr>
+              <th scope="col">Check</th>
+              <th scope="col">Result</th>
+              <th scope="col">Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Unit Tests (<code>difycult test</code>)</th>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td>&lt;N passed, M failed&gt;</td>
+            </tr>
+            <tr>
+              <th scope="row">Static Lint (<code>difycult lint</code>)</th>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td>&lt;E errors, W warnings&gt;</td>
+            </tr>
+            <tr>
+              <th scope="row">DSL Build (<code>difycult build</code>)</th>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td><code>&lt;output path or error&gt;</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>E2E Summary</h2>
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Total</span>
+          <span class="kpi-value">&lt;N&gt;</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Passed</span>
+          <span class="kpi-value">&lt;P&gt;</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Failed</span>
+          <span class="kpi-value">&lt;F&gt;</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Not Run</span>
+          <span class="kpi-value">&lt;S&gt;</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Pass Rate</span>
+          <span class="kpi-value">&lt;P/N %&gt;</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total Duration</span>
+          <span class="kpi-value">&lt;Xs&gt;</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>E2E Case Results</h2>
+      <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="case-results-caption">
+        <table>
+          <caption id="case-results-caption">Executed E2E Cases</caption>
+          <thead>
+            <tr>
+              <th scope="col">Case ID</th>
+              <th scope="col">Category</th>
+              <th scope="col">Description</th>
+              <th scope="col">Result</th>
+              <th scope="col">Elapsed</th>
+              <th scope="col">Workflow Run ID</th>
+              <th scope="col">Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>N-01</code></th>
+              <td>Normal</td>
+              <td>&lt;description&gt;</td>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td>&lt;Xs&gt;</td>
+              <td><code>&lt;workflow_run_id&gt;</code></td>
+              <td>&lt;notes&gt;</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Failure &amp; Flakiness Analysis</h2>
+      <article class="failure-card">
+        <h3><code>&lt;case_id&gt;</code> &mdash; &lt;description&gt;</h3>
+        <dl>
+          <dt>Failed Assertions</dt>
+          <dd>&lt;failures from &lt;case_id&gt;.json&gt;</dd>
+          <dt>First Failing Node</dt>
+          <dd><code>&lt;title&gt;</code> (<code>&lt;node_id&gt;</code>, <code>&lt;node_type&gt;</code>, status=<code>&lt;status&gt;</code>)</dd>
+          <dt>Root Cause</dt>
+          <dd>&lt;stale published app / code bug / prompt issue / flaky LLM output (cite both run dirs)&gt;</dd>
+          <dt>Action</dt>
+          <dd>&lt;recommended fix or rerun step&gt;</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section class="card">
+      <h2>Coverage Gaps &amp; Follow-ups</h2>
+      <ul class="clean-list">
+        <li>&lt;Spec cases not executed, missing fixtures, or remaining risks&gt;</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

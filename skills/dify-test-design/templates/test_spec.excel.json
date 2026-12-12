@@ -1,0 +1,55 @@
+{
+  "metadata": {
+    "workflow": "<workflow_name>",
+    "dsl_version": "<version>",
+    "commit": "<short_sha>",
+    "updated": "<YYYY-MM-DD>"
+  },
+  "start_inputs": [
+    {
+      "variable": "<variable>",
+      "type": "<type>",
+      "required": true,
+      "constraints": "<max_length, options, default>",
+      "notes": "<notes>"
+    }
+  ],
+  "end_outputs": [
+    {
+      "end_node": "End",
+      "variable": "<variable>",
+      "type": "<value_type>",
+      "source": "<node_title>.<output>",
+      "notes": "<notes>"
+    }
+  ],
+  "branches": [
+    {
+      "node": "<Branch / Node Title>",
+      "condition": "<condition or error_strategy>",
+      "target": "<target path / End node>"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "N-01",
+      "category": "Normal",
+      "description": "<happy path description>",
+      "inputs": "<inputs or fixture ref>",
+      "expected_status": "succeeded",
+      "expected_outputs": "<output assertions>",
+      "expect_nodes": "<node titles>",
+      "expect_nodes_absent": ""
+    }
+  ],
+  "fixtures": [
+    {
+      "file": "<filename>",
+      "cases": "F-01",
+      "description": "<fictional/scrubbed fixture description>"
+    }
+  ],
+  "assumptions": [
+    "<External side effects, nondeterministic LLM assertions, or missing fixtures>"
+  ]
+}

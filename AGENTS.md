@@ -40,6 +40,7 @@ skills/                     Agent skills (`npx skills` / npm package `files`)
   dify-dsl-edit/
   dify-e2e/
   dify-release/
+  dify-test-design/
   dify-workflow-import/
 tests/                      CLI & library unittest suite
 .python-version             Pinned Python version for uv

@@ -68,7 +68,7 @@ If this fails with 401/403/404 or a connection error, the instance probably does
    ```
 
    Lint errors on a freshly imported app are real bugs that already exist in Studio, such as error paths that skip declared outputs. Report them to the user before fixing anything.
-5. **Set up E2E** following the `dify-e2e` skill.
+5. **Set up E2E** by designing a test specification (`e2e/test_spec.{md,html,xlsx}`) and generating `e2e/testcases.json` with the `dify-test-design` skill, then running and debugging with the `dify-e2e` skill.
 6. **Commit** `template.yml`, `nodes/`, `tests/`, `e2e/` (not `e2e/output/`), `.env.example`, `.gitignore`, and the `__init__.py` files (`nodes/__init__.py`, `tests/__init__.py`). Don't commit `.env` or anything in `dist/`.
 
 ## Re-sync after Studio edits
