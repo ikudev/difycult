@@ -26,19 +26,43 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 ## 2. Installation
 
-Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/).
+Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/) (plus Node.js/`npx` if installing agent skills).
 
-### Global Install (Recommended: `uv`)
+### Quick Install (CLI + Agent Skills)
+
+**macOS / Linux:**
 
 ```bash
-# Install globally so `difycult` is available across any workflow directory
-uv tool install difycult
-
-# Or run without a global install
-uvx difycult --help
+curl -fsSL https://raw.githubusercontent.com/ikudev/difycult/main/install.sh | sh
 ```
 
-*(Alternative installers: `pipx install difycult` or `pip install difycult`.)*
+Pass flags after `-s --` to customize what is installed:
+
+```bash
+# Install only the CLI (skip skills), or install non-interactively for Claude Code
+curl -fsSL https://raw.githubusercontent.com/ikudev/difycult/main/install.sh | sh -s -- --cli-only
+curl -fsSL https://raw.githubusercontent.com/ikudev/difycult/main/install.sh | sh -s -- --agent claude-code -y
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/ikudev/difycult/main/install.ps1 | iex
+```
+
+### Manual Install
+
+```bash
+# Install CLI globally from GitHub (isolated via uv)
+uv tool install git+https://github.com/ikudev/difycult.git
+
+# Or run without a global install
+uvx --from git+https://github.com/ikudev/difycult.git difycult --help
+
+# Install all agent skills (or target a specific skill/agent)
+npx skills add ikudev/difycult
+npx skills add ikudev/difycult --skill dify-code-node --agent claude-code
+```
 
 Generated workflow directories have **zero dependency** on `difycult` or `uv`—unit tests run with Python's built-in `unittest` (`difycult test` or `python3 -m unittest discover -s tests`).
 
@@ -48,18 +72,6 @@ Generated workflow directories have **zero dependency** on `difycult` or `uv`—
 uv sync
 uv run difycult --version
 uv run difycult --help
-```
-
-### Agent Skills Installation (`npx skills`)
-
-This repository ships reusable coding-agent skills under `skills/` (with `package.json` metadata for npm / `npx skills` distribution):
-
-```bash
-# Install all skills from GitHub
-npx skills add ikudev/difycult
-
-# Install a specific skill for a specific agent
-npx skills add ikudev/difycult --skill dify-code-node --agent claude-code
 ```
 
 ---
