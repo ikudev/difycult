@@ -36,7 +36,7 @@ Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/) (plus Node.js/`npx`
 curl -fsSL https://raw.githubusercontent.com/ikudev/difycult/main/install.sh | sh
 ```
 
-Pass flags after `-s --` to customize what is installed:
+The installer installs `difycult` first and then prompts `Also install difycult agent skills via npx skills? [Y/n]`. Pass flags after `-s --` for non-interactive or customized runs:
 
 ```bash
 # Install only the CLI (skip skills), or install non-interactively for Claude Code

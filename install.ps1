@@ -107,11 +107,32 @@ function Install-DifycultSkills {
     }
 }
 
+function Test-ShouldInstallSkills {
+    if ($SkillsOnly -or $Yes -or $Agent.Count -gt 0 -or $Skill.Count -gt 0) {
+        return $true
+    }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+        return $true
+    }
+    while ($true) {
+        $reply = Read-Host "Also install difycult agent skills via npx skills? [Y/n]"
+        $trimmed = if ($null -eq $reply) { "" } else { $reply.Trim().ToLowerInvariant() }
+        if ($trimmed -eq "" -or $trimmed -eq "y" -or $trimmed -eq "yes") {
+            return $true
+        }
+        if ($trimmed -eq "n" -or $trimmed -eq "no") {
+            Write-Host "==> Skipping agent skills. You can install them later with: npx skills add $RepoSlug"
+            return $false
+        }
+        Write-Host "Please answer y or n."
+    }
+}
+
 if (-not $SkillsOnly) {
     Install-DifycultCli
 }
 
-if (-not $CliOnly) {
+if ((-not $CliOnly) -and (Test-ShouldInstallSkills)) {
     Install-DifycultSkills
 }
 

@@ -192,11 +192,46 @@ install_skills() {
     fi
 }
 
+prompt_install_skills() {
+    if [ "$SKILLS_ONLY" -eq 1 ] || [ "$ASSUME_YES" -eq 1 ] || [ -n "$AGENT_ARGS" ] || [ -n "$SKILL_ARGS" ]; then
+        return 0
+    fi
+
+    if [ -t 0 ]; then
+        TTY_DEV=""
+    elif [ -r /dev/tty ]; then
+        TTY_DEV="/dev/tty"
+    else
+        return 0
+    fi
+
+    while true; do
+        printf 'Also install difycult agent skills via npx skills? [Y/n] '
+        if [ -n "$TTY_DEV" ]; then
+            IFS= read -r REPLY < "$TTY_DEV" || REPLY=""
+        else
+            IFS= read -r REPLY || REPLY=""
+        fi
+        case "$REPLY" in
+            ""|y|Y|yes|YES|Yes)
+                return 0
+                ;;
+            n|N|no|NO|No)
+                echo "==> Skipping agent skills. You can install them later with: npx skills add ${REPO_SLUG}"
+                return 1
+                ;;
+            *)
+                echo "Please answer y or n."
+                ;;
+        esac
+    done
+}
+
 if [ "$SKILLS_ONLY" -eq 0 ]; then
     install_cli
 fi
 
-if [ "$CLI_ONLY" -eq 0 ]; then
+if [ "$CLI_ONLY" -eq 0 ] && prompt_install_skills; then
     install_skills
 fi
 
