@@ -25,7 +25,7 @@ The built-in runner uses only the standard library and:
 
 ## testcases.json
 
-See `templates/testcases.example.json` in this skill folder for a complete starter file. To design a Markdown, HTML, or Excel test specification (`e2e/test_spec.{md,html,xlsx}`), derive cases from `template.yml`, or write a Markdown, HTML, or Excel test report, use the `dify-test-design` skill.
+See `templates/testcases.example.json` in this skill folder for a complete starter file. To design a test specification (`e2e/test_spec.md`), derive cases from `template.yml`, or write a markdown test report, use the `dify-test-design` skill.
 
 ```json
 {"workflow": "<wf>", "cases": [

@@ -1,23 +1,19 @@
 ---
 name: dify-test-design
-description: Analyze a difycult workflow (template.yml and nodes/*.py) to write an E2E test specification (Markdown, HTML, or Excel), generate runnable test cases (e2e/testcases.json) and input fixtures (e2e/input/), and compile a test report (Markdown, HTML, or Excel) from difycult check and difycult e2e results. Use whenever designing tests from workflow inputs/outputs/branches, creating test specifications, generating testcases.json, or writing a test report.
+description: Analyze a difycult workflow (template.yml and nodes/*.py) to write a Markdown test specification (e2e/test_spec.md), generate runnable JSON test cases (e2e/testcases.json) and input fixtures (e2e/input/), and compile a Markdown test report (e2e/output/run_<timestamp>/report.md) from difycult check and difycult e2e results. Use whenever designing tests from workflow inputs/outputs/branches, creating test specifications, generating testcases.json, or writing a test report.
 ---
 
 # Design workflow tests, test cases, and reports
 
 Design E2E tests directly from the workflow's graph and Code nodes (`template.yml` + `nodes/*.py`), then summarize `difycult check` and `difycult e2e` results in a structured report. Use the `dify-e2e` skill for running and debugging `difycult e2e`.
 
-## Artifacts and formats
+## Artifacts and conventions
 
-| Artifact | Default (Markdown) | HTML | Excel (`.xlsx`) | Git status |
-|---|---|---|---|---|
-| **Test specification** | `e2e/test_spec.md` | `e2e/test_spec.html` | `e2e/test_spec.xlsx` | Committed |
-| **Runnable test cases** | `e2e/testcases.json` + `e2e/input/*` *(JSON only)* | `e2e/testcases.json` + `e2e/input/*` | `e2e/testcases.json` + `e2e/input/*` | Committed |
-| **Test report** | `e2e/output/run_<timestamp>/report.md` | `e2e/output/run_<timestamp>/report.html` | `e2e/output/run_<timestamp>/report.xlsx` | Gitignored *(copy out to share/commit)* |
+- **`e2e/test_spec.md`** *(committed)*: human-readable Markdown test specification derived from the workflow contract.
+- **`e2e/testcases.json`** and **`e2e/input/*`** *(committed)*: runnable JSON test cases and scrubbed fixtures mapped 1-to-1 by `case_id`.
+- **`e2e/output/run_<timestamp>/report.md`** *(gitignored next to `report.json`)*: Markdown execution test report. Copy or export to a user-specified path if sharing or committing.
 
-- **Format selection:** Default to **Markdown** unless the user asks for **HTML**, **Excel**, or multiple formats.
-- **Test cases stay JSON:** Always write runnable cases to `e2e/testcases.json` regardless of the spec or report format.
-- **Language:** Write prose in the user's language (the bundled templates are structural baselines in English).
+Write specification and report prose in the user's language (the templates under `templates/` in this skill folder are structural baselines in English).
 
 ## 1. Analyze the workflow (`template.yml` + `nodes/*.py`)
 
@@ -35,9 +31,11 @@ Before writing any cases, inspect the workflow contract end to end:
 4. **Side effects and environment variables**:
    - Check HTTP Request nodes, external tool nodes, and `environment_variables` (`env.*`) so tests avoid mutating production external systems or exposing secrets.
 
-## 2. Write the test specification (`e2e/test_spec.{md,html,xlsx}`)
+## 2. Write the test specification (`e2e/test_spec.md`)
 
-Assign every case a unique `case_id` with a category prefix for 1-to-1 traceability across the test specification, `e2e/testcases.json`, and the test report:
+Use `templates/test_spec.md` in this skill folder as the baseline structure.
+
+Assign every case a unique `case_id` with a category prefix for 1-to-1 traceability across `e2e/test_spec.md`, `e2e/testcases.json`, and `report.md`:
 
 - **`N-`** Normal / happy paths: primary workflow flows and each meaningful `select` option or input mode.
 - **`B-`** Boundary values: empty optional inputs, `max_length` limits, zero / min / max numbers, empty / single-item / large arrays.
@@ -49,23 +47,11 @@ For each case in the matrix, specify:
 - expected End node, run `status` (`succeeded` or `failed`), and output assertions;
 - expected node execution (`expect_nodes` / `expect_nodes_absent`) using **exact** node `title` strings from `template.yml`.
 
-### Rendering by format
-
-- **Markdown (`e2e/test_spec.md`)**: Base on `templates/test_spec.md` in this skill folder.
-- **HTML (`e2e/test_spec.html`)**: Base on `templates/test_spec.html`. Fill placeholders directly in a single self-contained file (no external CDN/JS) and escape HTML entities (`&`, `<`, `>`, `"`) in dynamic values.
-- **Excel (`e2e/test_spec.xlsx`)**: Populate a temporary JSON file matching `templates/test_spec.excel.json`, then render with:
-
-  ```bash
-  uv run --with openpyxl python <skill_dir>/scripts/render_excel.py spec --input <spec.json> --out e2e/test_spec.xlsx
-  ```
-
-  Remove the temporary intermediate JSON file after generating the workbook (or store it in a scratch directory outside the workflow repo). If the user supplies their own custom `.xlsx` template, fill it via `openpyxl.load_workbook()` preserving its existing sheets and styling instead of replacing its layout.
-
-**Review checkpoint:** Present the test specification, any required input files, and any external side-effect or LLM quota risks to the user before generating large suites or running live E2E tests.
+**Review checkpoint:** Present `e2e/test_spec.md`, any required input files, and any external side-effect or LLM quota risks to the user before generating large suites or running live E2E tests.
 
 ## 3. Generate runnable test cases (`e2e/testcases.json` + `e2e/input/`)
 
-Map every `case_id` from the test specification 1-to-1 into `e2e/testcases.json`. See the `dify-e2e` skill and `dify-e2e/templates/testcases.example.json` for the runner schema and matcher operators (`eq`, `ne`, `in`, `contains`, `not_contains`, `regex`, `gt`, `gte`, `lt`, `lte`, `len`, `len_gte`, `len_lte`, `type`, `exists`, plus dotted paths with automatic JSON-string parsing).
+Map every `case_id` from `e2e/test_spec.md` 1-to-1 into `e2e/testcases.json`. See the `dify-e2e` skill and `dify-e2e/templates/testcases.example.json` for the runner schema and matcher operators (`eq`, `ne`, `in`, `contains`, `not_contains`, `regex`, `gt`, `gte`, `lt`, `lte`, `len`, `len_gte`, `len_lte`, `type`, `exists`, plus dotted paths with automatic JSON-string parsing).
 
 ### Matcher guidelines
 
@@ -85,9 +71,9 @@ difycult e2e --dry-run
 
 Fix any missing input file paths, duplicate `case_id` values, or missing required Start variables reported by `--dry-run`.
 
-## 4. Generate the test report (`e2e/output/run_<timestamp>/report.{md,html,xlsx}`)
+## 4. Generate the test report (`e2e/output/run_<timestamp>/report.md`)
 
-Never execute live `difycult e2e` without user confirmation (`dify-e2e` skill).
+Never execute live `difycult e2e` without user confirmation (`dify-e2e` skill). Use `templates/test_report.md` in this skill folder as the baseline structure.
 
 ### Collect evidence
 
@@ -95,25 +81,14 @@ Never execute live `difycult e2e` without user confirmation (`dify-e2e` skill).
 2. **Suite summary**: read `e2e/output/run_<timestamp>/report.json` (`workflow`, `base_url`, `executed_at`, `passed`, `total`, `results`).
 3. **Per-case details**: read each `e2e/output/run_<timestamp>/<case_id>.json` (`workflow_run_id`, `status`, `elapsed_time`, `failures`, `outputs`, `node_executions`).
 
-### Report contents
+### Write `report.md`
 
-Include in every format:
+Include:
+
 - **Execution metadata & verdict**: workflow name, commit hash, timestamp, `base_url`, run directory, and overall verdict (`PASS`, `FAIL`, or `PARTIAL` when only a subset of spec cases ran).
 - **Local quality gate**: `difycult check` summary (unit test count/result, lint errors/warnings, build result).
-- **E2E summary & case results**: totals (total, passed, failed, not run, pass rate, total duration) and one row per case linking `case_id`, result, elapsed time, and `workflow_run_id`.
+- **E2E summary & case results table**: totals (total, passed, failed, not run, pass rate, total duration) and one row per case linking `case_id`, result, elapsed time, and `workflow_run_id`.
 - **Failure & flakiness analysis**: for every failing or flaky case, record failed assertions, the first failing or unexpected node in `node_executions`, likely root cause (e.g., stale published app if `expect_nodes` did not run, Code/prompt bug, or flaky LLM output citing both run directories), and recommended next action.
 - **Coverage gaps & follow-ups**: spec cases not executed (`--case` subset or missing fixtures) and open risks.
 
-### Rendering by format
-
-- **Markdown (`report.md`)**: Base on `templates/test_report.md`.
-- **HTML (`report.html`)**: Base on `templates/test_report.html`. Fill placeholders directly in a single self-contained file and escape HTML entities in dynamic values.
-- **Excel (`report.xlsx`)**: Populate a temporary JSON file matching `templates/test_report.excel.json`, then render with:
-
-  ```bash
-  uv run --with openpyxl python <skill_dir>/scripts/render_excel.py report --input <report.json> --out e2e/output/run_<timestamp>/report.xlsx
-  ```
-
-  Remove the temporary intermediate JSON file after generating the workbook (or store it in a scratch directory outside the workflow repo). If the user supplies their own custom `.xlsx` template, fill it via `openpyxl.load_workbook()` preserving its existing sheets and styling.
-
-Redact any secrets, tokens, or sensitive values from quoted outputs. If the user asks for a committed or shareable report, copy the generated report file to the path they specify.
+Redact any secrets, tokens, or sensitive values from quoted outputs. If the user asks for a committed or shareable report, copy `report.md` to the path they specify.
