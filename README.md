@@ -28,21 +28,19 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/).
 
-### Global / Project Install (Recommended: `uv`)
+### Global Install (Recommended: `uv`)
 
 ```bash
-# Install globally so `difycult` is available across all projects
+# Install globally so `difycult` is available across any workflow directory
 uv tool install difycult
 
 # Or run without a global install
 uvx difycult --help
-
-# Or add as a dev dependency inside a uv-managed workflow project
-uv add --dev difycult
-uv run difycult --help
 ```
 
 *(Alternative installers: `pipx install difycult` or `pip install difycult`.)*
+
+Generated workflow directories have **zero dependency** on `difycult` or `uv`—unit tests run with Python's built-in `unittest` (`difycult test` or `python3 -m unittest discover -s tests`).
 
 ### Local Development Install (from this repository)
 
@@ -66,30 +64,28 @@ npx skills add ikudev/difycult --skill dify-code-node --agent claude-code
 
 ---
 
-## 3. Workspace Structure
+## 3. Workflow Structure
 
-`difycult` resolves `./workflows` and `./dist` dynamically relative to your **current working directory** (configurable via `-w`/`--dist-dir` or environment variables):
+`difycult` operates directly on a single workflow directory (default: `.`, overridable via `-C`/`--dir <path>` or `$DIFYCULT_DIR`):
 
 ```text
-my-dify-project/
-├── .env                                   # Shared project environment variables (optional, gitignored)
-├── dist/                                  # Compiled and downloaded DSL files (*.yml, gitignored)
-└── workflows/                             # Workflows root directory (default: ./workflows)
-    └── <workflow_name>/                   # Per-workflow package
-        ├── template.yml                   # Template DSL (Code nodes reference @file:nodes/...)
-        ├── .env                           # Workflow-specific secrets & API keys (gitignored)
-        ├── .env.example                   # Environment variable template
-        ├── nodes/                         # Standalone Code node implementations
-        │   ├── <node_a>.py                # Exposes def main(...) -> dict
-        │   └── <node_b>.py
-        ├── tests/                         # Unit tests for each Code node
-        │   ├── run_unit_tests.py          # Optional test runner (falls back to unittest discover)
-        │   └── test_<node_a>.py
-        └── e2e/                           # E2E tests against the Dify Workflow API
-            ├── testcases.json             # E2E test case definitions
-            ├── input/                     # Local input files (PDFs, images, etc.)
-            ├── output/                    # Execution logs and report.json output
-            └── run_e2e.py                 # Optional custom runner (uses built-in runner if omitted)
+my-dify-workflow/
+├── .gitignore                             # Ignores .env, dist/*.yml|yaml|ifpkg, e2e/output/
+├── template.yml                           # Template DSL (Code nodes reference @file:nodes/...)
+├── .env                                   # Workflow secrets & API keys (gitignored)
+├── .env.example                           # Environment variable template
+├── dist/                                  # Compiled and downloaded DSL/.ifpkg files (gitignored)
+├── nodes/                                 # Standalone Code node implementations
+│   ├── __init__.py                        # Plain package marker (no difycult dependency)
+│   └── n1_main.py                         # Exposes def main(...) -> dict
+├── tests/                                 # Standard Python unittest tests for each Code node
+│   ├── __init__.py
+│   └── test_n1_main.py
+└── e2e/                                   # E2E tests against the Dify Workflow API
+    ├── testcases.json                     # E2E test case definitions
+    ├── input/                             # Local input files (PDFs, images, etc.)
+    ├── output/                            # Execution logs and report.json output
+    └── run_e2e.py                         # Optional custom runner (uses built-in runner if omitted)
 ```
 
 ---
@@ -101,41 +97,42 @@ Run commands with `difycult <command> [arguments] [options]`.
 ### Global & Common Options
 
 - `-V, --version`: Show the installed `difycult` version and exit.
-- `-w, --workflows-dir <path>`: Workflows root directory (default: `$DIFYCULT_WORKFLOWS_DIR` or `./workflows`).
-- `--dist-dir <path>`: Output directory for compiled/downloaded DSL files (default: `$DIFYCULT_DIST_DIR` or `./dist`).
+- `-C, --dir <path>`: Target workflow directory (default: `$DIFYCULT_DIR` or current directory `.`).
+- `--dist-dir <path>`: Output directory for compiled/downloaded files (default: `$DIFYCULT_DIST_DIR` or `<dir>/dist`).
 
 ### Commands
 
 | Command | Category | Usage & Key Options | Description |
 |---|---|---|---|
-| **`init`** | Setup | `difycult init [<workflow>]` | Initialize `workflows/`, `dist/`, and `.gitignore` (and scaffold `<workflow>` if provided). |
-| **`list`** / **`ls`** | Inspect | `difycult list` | Display discovered workflows, authoring mode (`studio`/`generated`), Code node count, and E2E status. |
-| **`test`** | Develop | `difycult test <workflow> [unittest args...]` | Run unit tests (`tests/`) for the target workflow. |
-| **`lint`** | Validate | `difycult lint <workflow> [--strict]` | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets. |
-| **`build`** | Compile | `difycult build <workflow> [--inject-env \| --no-inject-env] [--out <path>]` | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`. |
-| **`check`** | CI / QA | `difycult check <workflow> [--strict] [--skip-lint] [--no-inject-env] [--out <path>]` | Run **`test` → `lint` → `build`** in sequence. |
-| **`e2e`** | E2E | `difycult e2e <workflow> [--case <id>] [--dry-run] [--timeout <s>]` | Run E2E test cases against the Dify Workflow API and write results to `e2e/output/`. |
-| **`unpack`** | Import | `difycult unpack <workflow> [--file <path>]` | Extract Code nodes from an exported `.yml` into `template.yml`, `nodes/*.py`, and test stubs. |
-| **`download`** | Sync | `difycult download <workflow> [--app-id <id>] [--out <path>]` | Export workflow DSL from the Dify Console API. |
-| **`upload`** | Sync | `difycult upload <workflow> [--file <path>] [--app-id <id>]` | Import compiled DSL into Dify via the Console API. |
-| **`pull`** | Sync | `difycult pull <workflow> [--app-id <id>] [--file <path>]` | Run **`download` → `unpack`** in sequence. |
-| **`deploy`** / **`push`** | Release | `difycult deploy <workflow> [--no-inject-env] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` → `lint` → `build` → `upload`** in sequence. |
+| **`init`** | Setup | `difycult init [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]` | Initialize a blank `Start -> Code -> End` workflow directory (or import from `.yml`/`.yaml`/`.ifpkg`). |
+| **`import`** | Import | `difycult import <file> [<dir>] [--include-tools]` | Import a Dify DSL (`.yml`/`.yaml`) or App Package (`.ifpkg`) into `<dir>` (or `./<derived_name>`). |
+| **`test`** | Develop | `difycult test [unittest args...]` | Run unit tests (`tests/`) for the workflow. |
+| **`lint`** | Validate | `difycult lint [--strict]` | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets. |
+| **`build`** | Compile | `difycult build [--inject-env \| --no-inject-env] [--out <path>]` | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`. |
+| **`check`** | CI / QA | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]` | Run **`test` → `lint` → `build`** in sequence. |
+| **`e2e`** | E2E | `difycult e2e [--case <id>] [--dry-run] [--timeout <s>]` | Run E2E test cases against the Dify Workflow API and write results to `e2e/output/`. |
+| **`unpack`** | Import | `difycult unpack [--file <path>] [--include-tools]` | Extract Code nodes from an exported `.yml`/`.yaml` or `.ifpkg` into `template.yml`, `nodes/*.py`, and test stubs. |
+| **`download`** | Sync | `difycult download [--app-id <id>] [--format yaml\|ifpkg] [--out <path>]` | Export workflow DSL or `.ifpkg` package from the Dify Console API. |
+| **`upload`** | Sync | `difycult upload [--file <path>] [--app-id <id>]` | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API. |
+| **`pull`** | Sync | `difycult pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]` | Run **`download` → `unpack`** in sequence. |
+| **`deploy`** / **`push`** | Release | `difycult deploy [--no-inject-env] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` → `lint` → `build` → `upload`** in sequence. |
 
 ---
 
 ## 5. Basic Development Workflows
 
-### Scenario A: Initialize a Workspace & Import an Existing DSL
+### Scenario A: Create a Blank Workflow or Import a DSL / `.ifpkg`
 
 ```bash
-# 1. Initialize workspace directories (workflows/, dist/, .gitignore)
-difycult init
+# 1a. Initialize a blank Start -> Code -> End workflow in ./my-wf (or `.`)
+difycult init ./my-wf
 
-# 2. Unpack an exported Dify Studio DSL (or use `difycult pull`)
-difycult unpack <workflow_name> --file path/to/export.yml
+# 1b. Or initialize directly from an exported Dify Studio DSL (.yml/.yaml) or App Package (.ifpkg)
+difycult init ./my-wf --from path/to/export.ifpkg
+# (or shorthand: `difycult import path/to/export.ifpkg [./my-wf]`)
 
-# 3. Fill in API keys and workflow environment variables in:
-#    workflows/<workflow_name>/.env
+# 2. Fill in API keys and workflow environment variables in .env
+cd my-wf
 ```
 
 ### Scenario B: Local Code Editing & Verification
@@ -143,18 +140,18 @@ difycult unpack <workflow_name> --file path/to/export.yml
 ```bash
 # 1. Edit nodes/*.py, tests/test_*.py, or template.yml
 # 2. Run unit tests, static lint, and DSL compilation together
-difycult check <workflow_name>
+difycult check
 ```
 
 ### Scenario C: E2E Testing & Deployment
 
 ```bash
 # 1. Validate E2E test cases and local input files without calling Dify
-difycult e2e <workflow_name> --dry-run
+difycult e2e --dry-run
 
 # 2. Run targeted E2E cases against the published Dify app
-difycult e2e <workflow_name> --case N-01
+difycult e2e --case N-01
 
 # 3. Run test -> lint -> build -> upload to Dify
-difycult deploy <workflow_name>
+difycult deploy
 ```

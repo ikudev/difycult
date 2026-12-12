@@ -1,33 +1,38 @@
-"""Composite command: download DSL from Dify Cloud, then unpack it."""
+"""Composite command: download DSL or .ifpkg package from Dify Cloud, then unpack it."""
 from typing import Optional
 
 from difycult.commands.download import download_dsl
 from difycult.commands.unpack import unpack_dsl
+from difycult.core.config import get_workflow_dir, get_workflow_name
 
 
 def pull_workflow(
-    workflow_name: str,
     app_id: Optional[str] = None,
     file_path: Optional[str] = None,
-    workflows_dir: Optional[str] = None,
+    workflow_dir: Optional[str] = None,
     dist_dir: Optional[str] = None,
+    export_format: Optional[str] = None,
+    include_tools: bool = False,
 ) -> int:
-    """Download DSL from Dify Cloud, then unpack."""
-    print(f"==> 1/2: Downloading DSL from Dify Cloud ({workflow_name})")
+    """Download DSL or .ifpkg package from Dify Cloud, then unpack."""
+    wf_dir = get_workflow_dir(workflow_dir)
+    wf_name = get_workflow_name(wf_dir)
+
+    print(f"==> 1/2: Downloading from Dify Cloud ({wf_name})")
     saved_path = download_dsl(
-        workflow_name,
         app_id=app_id,
         out_path=file_path,
-        workflows_dir=workflows_dir,
+        workflow_dir=wf_dir,
         dist_dir=dist_dir,
+        export_format=export_format,
     )
 
-    print(f"==> 2/2: Unpacking DSL into workflow directory ({workflow_name})")
+    print(f"==> 2/2: Unpacking into workflow directory ({wf_name})")
     unpack_dsl(
-        workflow_name,
         file_path=saved_path,
-        workflows_dir=workflows_dir,
+        workflow_dir=wf_dir,
         dist_dir=dist_dir,
+        include_tools=include_tools,
     )
-    print(f"[SUCCESS] Successfully pulled and unpacked '{workflow_name}'.")
+    print(f"[SUCCESS] Successfully pulled and unpacked '{wf_name}'.")
     return 0

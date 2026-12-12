@@ -77,7 +77,7 @@ class TestLint(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(warnings, [])
 
-            res = self.runner.invoke(app, ["lint", wf_dir])
+            res = self.runner.invoke(app, ["lint", "-C", wf_dir])
             self.assertEqual(res.exit_code, 0, res.output)
 
     def test_catches_errors(self):
@@ -146,10 +146,10 @@ class TestLint(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(len(warnings), 2)
 
-            res_normal = self.runner.invoke(app, ["lint", wf_dir])
+            res_normal = self.runner.invoke(app, ["lint", "-C", wf_dir])
             self.assertEqual(res_normal.exit_code, 0)
 
-            res_strict = self.runner.invoke(app, ["lint", wf_dir, "--strict"])
+            res_strict = self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"])
             self.assertEqual(res_strict.exit_code, 1)
 
 

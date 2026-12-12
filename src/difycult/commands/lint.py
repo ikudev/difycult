@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 
 import yaml
 
-from difycult.core.config import get_workflow_dir
+from difycult.core.config import require_workflow_dir
 
 SPECIAL_SELECTOR_ROOTS = {"sys", "env", "conversation", "rag"}
 TEMPLATE_REF = re.compile(r"\{\{#([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)#\}\}")
@@ -180,17 +180,13 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
 
 
 def run_lint(
-    workflow: str,
+    workflow_dir: Optional[str] = None,
     strict: bool = False,
-    workflows_dir: Optional[str] = None,
 ) -> int:
-    """Lint a workflow by name or directory path and print diagnostics."""
-    if os.path.isdir(workflow):
-        workflow_dir = os.path.abspath(workflow)
-    else:
-        workflow_dir = get_workflow_dir(workflow, workflows_dir=workflows_dir)
+    """Lint the workflow directory and print diagnostics."""
+    resolved_dir = require_workflow_dir(workflow_dir)
 
-    errors, warnings = lint_workflow_dir(workflow_dir, strict=strict)
+    errors, warnings = lint_workflow_dir(resolved_dir, strict=strict)
     for w in warnings:
         print(f"[WARN] {w}")
     for e in errors:

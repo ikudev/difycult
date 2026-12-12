@@ -31,6 +31,7 @@ from typing import Callable, Iterable, Optional
 import yaml
 
 from difycult.core.config import BlockDumper
+from difycult.core.package import load_dsl_dict
 
 LAYOUT_KEYS = ("position", "positionAbsolute", "width", "height")
 # UI/runtime-only keys dropped when a tool node is used as a shape to copy.
@@ -68,8 +69,8 @@ def inline_schema(schema: dict) -> dict:
 # --------------------------------------------------------------------------- inputs
 
 def load_dsl(path: str) -> dict:
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    """Load a Dify DSL dict from a .yml/.yaml or .ifpkg export file."""
+    return load_dsl_dict(path)
 
 
 def load_tool_shapes(paths: Iterable[str]) -> dict:
@@ -358,10 +359,10 @@ def dump_template(dsl: dict, out_path: str, sort_keys: bool = False) -> None:
 
 
 def run(main: Callable[[], None], layout_path: str, description: str = "Generate template.yml.") -> None:
-    """Entry point for make_template.py: optional --layout-from <export.yml>, then main()."""
+    """Entry point for make_template.py: optional --layout-from <export.yml|export.ifpkg>, then main()."""
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--layout-from", metavar="DSL_YML",
-                        help="Dify Studio export whose node layout is saved to layout.json before generating")
+    parser.add_argument("--layout-from", metavar="DSL_OR_IFPKG",
+                        help="Dify Studio export (.yml/.yaml or .ifpkg) whose node layout is saved to layout.json before generating")
     args = parser.parse_args()
     if args.layout_from:
         extract_layout(args.layout_from, layout_path)

@@ -78,7 +78,7 @@ class TestE2ERunner(unittest.TestCase):
                 json.dump(suite, f)
 
             # Built-in runner (no e2e/run_e2e.py)
-            res = self.runner.invoke(app, ["e2e", "demo", "-w", wfs, "--dry-run", "--case", "N-01"])
+            res = self.runner.invoke(app, ["e2e", "-C", wf_dir, "--dry-run", "--case", "N-01"])
             self.assertEqual(res.exit_code, 0, res.output)
             self.assertIn("1/1 passed", res.stdout)
 
@@ -90,7 +90,7 @@ class TestE2ERunner(unittest.TestCase):
                     "with open('custom_ran.json', 'w') as fp:\n"
                     "    json.dump(sys.argv[1:], fp)\n"
                 )
-            res_custom = self.runner.invoke(app, ["e2e", "demo", "-w", wfs, "--case", "N-02"])
+            res_custom = self.runner.invoke(app, ["e2e", "-C", wf_dir, "--case", "N-02"])
             self.assertEqual(res_custom.exit_code, 0, res_custom.output)
             with open(marker, encoding="utf-8") as f:
                 self.assertEqual(json.load(f), ["--case", "N-02"])

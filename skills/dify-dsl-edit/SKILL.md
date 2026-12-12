@@ -7,7 +7,7 @@ description: Edit a difycult workflow's template.yml (Dify DSL) - add, remove or
 
 ## First: is template.yml generated?
 
-If `workflows/<wf>/make_template.py` exists, `template.yml` is **generated**. Don't edit it, because the next run overwrites it. Instead:
+If `make_template.py` exists in the workflow directory, `template.yml` is **generated**. Don't edit it, because the next run overwrites it. Instead:
 
 1. Edit `make_template.py` (and any prompt or schema files it reads). It uses `difycult.core.template_builder`:
    - `g.code(num, title, file, [(arg, selector, type)], {output: type})`;
@@ -16,10 +16,10 @@ If `workflows/<wf>/make_template.py` exists, `template.yml` is **generated**. Do
    - `g.connect(src, dst, handle)`;
    - `ref(id, var)` and `env(NAME)` for `{{#...#}}` text.
 2. Give a new node an unused `num`, and never renumber existing nodes: the id is `<id_prefix><num:09d>`.
-3. Run `uv run python workflows/<wf>/make_template.py` twice; the second run must change nothing. Then lint and build as below.
+3. Run `uv run python make_template.py` twice; the second run must change nothing. Then lint and build as below.
 4. The rules in the rest of this skill (anatomy, references, edge handles) describe what the script must produce.
 
-If someone changed the canvas layout in Studio, export it and run `make_template.py --layout-from <export.yml>`. Graph changes made in Studio must be ported into the script by hand; `difycult unpack` must not be used on a generated workflow.
+If someone changed the canvas layout in Studio, export it (`.yml`/`.yaml` or `.ifpkg`) and run `make_template.py --layout-from <export.yml|export.ifpkg>`. Graph changes made in Studio must be ported into the script by hand; `difycult unpack` must not be used on a generated workflow.
 
 ## Studio-authored workflows
 
@@ -98,8 +98,8 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 ## Lint, then build
 
 ```bash
-difycult lint <wf>         # --strict: warnings fail too
-difycult check <wf>        # runs test + lint + build
+difycult lint              # --strict: warnings fail too
+difycult check             # runs test + lint + build
 ```
 
 **The linter reports errors for:**

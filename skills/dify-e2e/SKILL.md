@@ -9,7 +9,7 @@ E2E runs the **published** version of the app through `POST /v1/workflows/run`. 
 
 ## Set up (once per workflow)
 
-`difycult e2e <wf>` includes a built-in E2E runner, so you only need `workflows/<wf>/e2e/testcases.json` (which `difycult init <wf>` and `difycult unpack <wf>` create automatically). Only add a custom `workflows/<wf>/e2e/run_e2e.py` if a workflow genuinely needs custom reporting or execution behavior; when present, `difycult e2e <wf>` runs that script instead of the built-in runner.
+`difycult e2e` includes a built-in E2E runner, so you only need `e2e/testcases.json` (which `difycult init` and `difycult unpack` create automatically). Only add a custom `e2e/run_e2e.py` if a workflow genuinely needs custom reporting or execution behavior; when present, `difycult e2e` runs that script instead of the built-in runner.
 
 The built-in runner uses only the standard library and:
 
@@ -18,7 +18,7 @@ The built-in runner uses only the standard library and:
 - retries 502/503/504 responses;
 - records every node's inputs and outputs.
 
-`workflows/<wf>/.env` needs two keys; ask the user for both:
+`.env` needs two keys; ask the user for both:
 
 - `DIFY_BASE_URL`: the Service API base, including `/v1`, e.g. `https://api.dify.ai/v1` or `https://<host>/v1`.
 - `DIFY_WORKFLOW_API_KEY`: the app's key (`app-...`) from its API Access page. It differs per app.
@@ -52,9 +52,9 @@ See `templates/testcases.example.json` in this skill folder for a complete start
 ## Run
 
 ```bash
-difycult e2e <wf> --dry-run          # checks cases + input files; no API calls, no key needed
-difycult e2e <wf> --case N-01        # repeat --case to run several
-difycult e2e <wf>                    # whole suite (ask first if large)
+difycult e2e --dry-run          # checks cases + input files; no API calls, no key needed
+difycult e2e --case N-01        # repeat --case to run several
+difycult e2e                    # whole suite (ask first if large)
 ```
 
 Options: `--timeout <s>` (default 600) and `--testcases <path>`.
@@ -74,7 +74,7 @@ Options: `--timeout <s>` (default 600) and `--testcases <path>`.
 
 1. Read `failures` first. Then, in `node_executions`, find the first node whose status isn't `succeeded` or whose outputs look wrong.
 2. That node's `inputs` are exactly what Dify passed it. Turn them into a unit-test fixture, reproduce with `difycult test`, fix, and rerun the single case.
-3. If a node in `expect_nodes` "did not run", the published app is stale. Ask the user to import the latest `dist/<wf>.yml` and **Publish**; don't debug the code.
+3. If a node in `expect_nodes` "did not run", the published app is stale. Ask the user to import the latest `dist/<name>.yml` and **Publish**; don't debug the code.
 4. A `workflow_run_id` is useful to the user: they can open that run in Studio's logs.
 
 ## Hygiene

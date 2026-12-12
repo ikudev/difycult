@@ -6,7 +6,7 @@ Guide for coding agents working in the `difycult` CLI repository.
 
 `difycult` is a standalone Python CLI package (built with **Typer** + **PyYAML**, managed with **`uv`** and `uv_build`) for developing, testing, linting, and syncing Dify workflows as code, along with reusable agent skills (`skills/`) distributable via `npx skills` / npm (`package.json`).
 
-All paths (`workflows/`, `dist/`, `.env`) are resolved dynamically relative to the **current working directory** (or `--workflows-dir` / `--dist-dir` / `DIFYCULT_WORKFLOWS_DIR` / `DIFYCULT_DIST_DIR`), never relative to the installed package location.
+All paths (`template.yml`, `nodes/`, `tests/`, `e2e/`, `dist/`, `.env`) are resolved dynamically relative to a single workflow directory (default: `.`, or `-C`/`--dir` / `--dist-dir` / `DIFYCULT_DIR` / `DIFYCULT_DIST_DIR`), never relative to the installed package location.
 
 ## Repository layout
 
@@ -17,20 +17,20 @@ src/difycult/
   cli.py                    Typer CLI application and subcommands
   core/
     __init__.py
-    config.py               CWD-relative path resolution, .env loader, BlockDumper
+    config.py               Workflow-dir path resolution, .env loader, BlockDumper
     dify_api.py             Dify Console API client (export / import)
     e2e_runner.py           Built-in E2E Workflow API runner
+    package.py              Dify DSL (.yml/.yaml) and App Package (.ifpkg) loader
     template_builder.py     Python DSL builder (`Graph`, factories, layout helpers)
   commands/
     __init__.py
-    init.py                 `difycult init` workspace / workflow scaffolding
-    list_workflows.py       `difycult list` / `ls` workflow discovery table
+    init.py                 `difycult init` blank or `--from` workflow scaffolding
     test.py                 `difycult test` unit test runner
     lint.py                 `difycult lint` static template & AST checks
     build.py                `difycult build` AST validation & DSL compilation
     check.py                `difycult check` (`test` -> `lint` -> `build`)
     e2e.py                  `difycult e2e` (custom `e2e/run_e2e.py` or built-in runner)
-    unpack.py               `difycult unpack` DSL extraction & scaffolding
+    unpack.py               `difycult unpack` / `import` DSL & `.ifpkg` scaffolding
     download.py             `difycult download` Console API export
     upload.py               `difycult upload` Console API import
     pull.py                 `difycult pull` (`download` -> `unpack`)
@@ -57,7 +57,7 @@ uv run python -m unittest discover -s tests -v
 uv build --out-dir /tmp/difycult-dist
 ```
 
-Runtime dependencies are `pyyaml>=6.0` and `typer>=0.12.0`. Keep `src/difycult/core/` free of Typer/Rich imports (stdlib + PyYAML only) so generated workflow scripts (`make_template.py`, `tests/run_unit_tests.py`, `nodes/__init__.py`) remain lightweight.
+Runtime dependencies are `pyyaml>=6.0` and `typer>=0.12.0`. Keep `src/difycult/core/` free of Typer/Rich imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
 
 ## Conventions
 
@@ -65,5 +65,5 @@ Runtime dependencies are `pyyaml>=6.0` and `typer>=0.12.0`. Keep `src/difycult/c
 - **Never commit user workflows, `.env`, or `dist/*.yml` to this repo.** Keep `main` and framework branches clean of client/project workflows.
 - **Test CLI behavior in isolated temp directories** (via `tempfile.TemporaryDirectory`) so tests never rely on or pollute the repository root.
 - **Validate both `uv run` (editable) and built wheel installs** when changing packaging, path resolution, or CLI commands.
-- **Preserve `.env` precedence**: existing shell environment > `workflows/<wf>/.env` > project root `.env` > CWD `.env`.
+- **Preserve `.env` precedence**: existing shell environment > `<workflow_dir>/.env` > CWD `.env`.
 - **Ask the user before running** live Dify operations (`upload`, `deploy`, `push`, `pull`, `download`, or non-dry-run `e2e`) against real instances.

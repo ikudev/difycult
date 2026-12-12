@@ -1,28 +1,49 @@
-"""Upload a compiled DSL .yml file to Dify Cloud via Console API."""
+"""Upload a compiled DSL (.yml/.yaml) or App Package (.ifpkg) file to Dify Cloud via Console API."""
 import os
 from typing import Optional
+import zipfile
 
-from difycult.core.config import get_dist_dir, load_workflow_env
-from difycult.core.dify_api import import_dsl_to_cloud
+from difycult.core.config import (
+    get_workflow_dir,
+    get_workflow_name,
+    load_workflow_env,
+    resolve_dist_dir,
+)
+from difycult.core.dify_api import import_dsl_to_cloud, import_ifpkg_to_cloud
+from difycult.core.package import is_ifpkg_file
+
+
+def _resolve_upload_file(wf_name: str, resolved_dist: str) -> str:
+    for ext in (".yml", ".yaml", ".ifpkg"):
+        candidate = os.path.join(resolved_dist, f"{wf_name}{ext}")
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(resolved_dist, f"{wf_name}.yml")
 
 
 def upload_dsl(
-    workflow_name: str,
     file_path: Optional[str] = None,
     app_id: Optional[str] = None,
-    workflows_dir: Optional[str] = None,
+    workflow_dir: Optional[str] = None,
     dist_dir: Optional[str] = None,
 ) -> dict:
-    """Upload a compiled DSL YAML file to Dify Console API."""
-    load_workflow_env(workflow_name, workflows_dir=workflows_dir)
-    resolved_dist = os.path.abspath(dist_dir) if dist_dir else get_dist_dir()
-    dsl_path = os.path.abspath(file_path or os.path.join(resolved_dist, f"{workflow_name}.yml"))
+    """Upload a compiled DSL YAML or .ifpkg archive to Dify Console API."""
+    wf_dir = get_workflow_dir(workflow_dir)
+    wf_name = get_workflow_name(wf_dir)
+    load_workflow_env(wf_dir)
+    resolved_dist = resolve_dist_dir(dist_dir, workflow_dir=wf_dir)
+    dsl_path = os.path.abspath(file_path) if file_path else _resolve_upload_file(wf_name, resolved_dist)
     if not os.path.isfile(dsl_path):
-        raise FileNotFoundError(f"Compiled DSL file not found: {dsl_path}. Run 'difycult build {workflow_name}' first.")
+        raise FileNotFoundError(f"Compiled DSL file not found: {dsl_path}. Run 'difycult build' first.")
 
-    with open(dsl_path, encoding="utf-8") as f:
-        yaml_content = f.read()
+    if is_ifpkg_file(dsl_path):
+        if not zipfile.is_zipfile(dsl_path):
+            raise ValueError(f"Invalid .ifpkg archive (not a valid ZIP file): {dsl_path}")
+        res = import_ifpkg_to_cloud(wf_name, file_path=dsl_path, app_id=app_id)
+    else:
+        with open(dsl_path, encoding="utf-8") as f:
+            yaml_content = f.read()
+        res = import_dsl_to_cloud(wf_name, yaml_content=yaml_content, app_id=app_id)
 
-    res = import_dsl_to_cloud(workflow_name, yaml_content=yaml_content, app_id=app_id)
     print(f"[upload] Uploaded {dsl_path} to Dify (status={res.get('status')}, app_id={res.get('app_id', app_id)}).")
     return res
