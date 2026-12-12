@@ -30,7 +30,7 @@ src/difycult/
     build.py                `difycult build` AST validation & DSL compilation
     check.py                `difycult check` (`test` -> `lint` -> `build`)
     e2e.py                  `difycult e2e` (custom `e2e/run_e2e.py` or built-in runner)
-    unpack.py               `difycult unpack` / `import` DSL & `.ifpkg` scaffolding
+    unpack.py               `difycult unpack` DSL & `.ifpkg` scaffolding
     download.py             `difycult download` Console API export
     upload.py               `difycult upload` Console API import
     pull.py                 `difycult pull` (`download` -> `unpack`)

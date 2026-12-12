@@ -213,7 +213,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Could not derive"):
                 derive_workflow_name(loaded)
 
-    def test_import_and_init_from_ifpkg_with_tools(self):
+    def test_init_from_ifpkg_with_tools_and_cwd_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
 
@@ -232,13 +232,13 @@ class TestPackageAndIfpkg(unittest.TestCase):
                     )
                 )
 
-            # 1) `difycult import <file>` derives ./my_sample_app and hints about --include-tools
-            r1 = self.runner.invoke(app, ["import", pkg_path])
+            # 1) `difycult init <dir> --from <file>` without --include-tools skips tools/ and prints hint
+            first_dir = os.path.join(tmp, "my_sample_app")
+            r1 = self.runner.invoke(app, ["init", first_dir, "--from", pkg_path])
             self.assertEqual(r1.exit_code, 0, r1.output)
-            derived_dir = os.path.join(tmp, "my_sample_app")
-            self.assertTrue(os.path.isfile(os.path.join(derived_dir, "template.yml")))
-            self.assertTrue(os.path.isdir(os.path.join(derived_dir, "dist")))
-            self.assertFalse(os.path.exists(os.path.join(derived_dir, "tools", "sub_tool")))
+            self.assertTrue(os.path.isfile(os.path.join(first_dir, "template.yml")))
+            self.assertTrue(os.path.isdir(os.path.join(first_dir, "dist")))
+            self.assertFalse(os.path.exists(os.path.join(first_dir, "tools", "sub_tool")))
             self.assertIn("--include-tools", r1.output)
 
             # 2) `difycult init <dir> --from <file> --include-tools` unpacks tools under <dir>/tools/
@@ -253,15 +253,17 @@ class TestPackageAndIfpkg(unittest.TestCase):
             r_tool_check = self.runner.invoke(app, ["check", "-C", tool_dir, "--no-inject-env"])
             self.assertEqual(r_tool_check.exit_code, 0, r_tool_check.output)
 
-            # 3) Non-ASCII app.name falls back to filename stem
-            fallback_dsl = copy.deepcopy(SAMPLE_DSL)
-            fallback_dsl["app"]["name"] = "契約書チェック"
-            fallback_yml = os.path.join(tmp, "contract-check.yml")
-            with open(fallback_yml, "w", encoding="utf-8") as f:
-                yaml.safe_dump(fallback_dsl, f, allow_unicode=True)
-            r3 = self.runner.invoke(app, ["import", fallback_yml])
+            # 3) `difycult init --from <file.yml>` with no directory argument initializes CWD (.)
+            cwd_wf = os.path.join(tmp, "cwd_from_yml")
+            os.makedirs(cwd_wf)
+            os.chdir(cwd_wf)
+            yml_path = os.path.join(tmp, "plain.yml")
+            with open(yml_path, "w", encoding="utf-8") as f:
+                yaml.safe_dump(dsl, f, allow_unicode=True)
+            r3 = self.runner.invoke(app, ["init", "--from", yml_path])
             self.assertEqual(r3.exit_code, 0, r3.output)
-            self.assertTrue(os.path.isfile(os.path.join(tmp, "contract_check", "template.yml")))
+            self.assertTrue(os.path.isfile(os.path.join(cwd_wf, "template.yml")))
+            self.assertTrue(os.path.isdir(os.path.join(cwd_wf, "dist")))
 
     def test_unpack_ifpkg_full_roundtrip_and_default_dist_discovery(self):
         with tempfile.TemporaryDirectory() as tmp:

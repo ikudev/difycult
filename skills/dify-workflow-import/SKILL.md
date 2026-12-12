@@ -23,8 +23,6 @@ difycult init [dir]                        # creates template.yml, nodes/n1_main
 
 ```bash
 difycult init [dir] --from <path/to/export.ifpkg>
-# or shorthand:
-difycult import <path/to/export.ifpkg> [dir]   # omits [dir] to derive ./<derived_name>
 # or inside an existing directory:
 difycult unpack -C <dir> --file <path/to/export.yml>
 ```
@@ -39,11 +37,11 @@ difycult pull -C <dir> --app-id <app-id>   # = download (.yml or .ifpkg) to dist
 
 If this fails with 401/403/404 or a connection error, the instance probably doesn't expose the Console API to scripts. Switch to route B instead of retrying.
 
-## 2. What `init` / `import` / `unpack` creates
+## 2. What `init` / `unpack` creates
 
 - `template.yml`, with every Code node's `code:` replaced by `@file:nodes/n<k>_<slug>.py` and every environment variable value blanked.
 - `nodes/*.py`, one per Code node, and `nodes/__init__.py` (plain package marker, no `difycult` import).
-- `tests/test_<module>.py` files run via `python -m unittest discover` (`unpack`/`import` create minimal stubs that should be replaced with real tests).
+- `tests/test_<module>.py` files run via `python -m unittest discover` (`unpack` creates minimal stubs that should be replaced with real tests).
 - `e2e/testcases.json` (empty), plus `e2e/input/` and `e2e/output/`.
 - `dist/` and `.gitignore` (ignoring `.env`, `dist/*.yml`, `dist/*.yaml`, `dist/*.ifpkg`, and `e2e/output/`).
 - `.env.example`, with the `DIFY_*` keys and every environment variable name, and a `.env` copied from it if none existed.

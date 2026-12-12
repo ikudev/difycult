@@ -7,7 +7,7 @@ import yaml
 from difycult.commands.unpack import (
     DEFAULT_GITIGNORE,
     NODES_INIT_CODE,
-    import_workflow,
+    unpack_dsl,
 )
 from difycult.core.config import (
     BlockDumper,
@@ -218,9 +218,9 @@ def init_workflow(
     workflow_dir = os.path.abspath(target_dir) if target_dir else get_workflow_dir()
 
     if from_file:
-        return import_workflow(
-            from_file,
-            target_dir=workflow_dir,
+        return unpack_dsl(
+            file_path=from_file,
+            workflow_dir=workflow_dir,
             dist_dir=dist_dir,
             include_tools=include_tools,
         )

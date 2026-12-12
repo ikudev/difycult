@@ -126,10 +126,12 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
         help_res = self.runner.invoke(app, ["--help"])
         self.assertEqual(help_res.exit_code, 0)
-        for cmd in ("init", "import", "test", "lint", "build", "check", "e2e", "unpack", "download", "upload", "pull", "deploy"):
+        for cmd in ("init", "test", "lint", "build", "check", "e2e", "unpack", "download", "upload", "pull", "deploy"):
             self.assertIn(cmd, help_res.stdout)
+        self.assertNotIn("import ", help_res.stdout)
         self.assertNotIn("list ", help_res.stdout)
         self.assertNotIn("workflows-dir", help_res.stdout)
+        self.assertNotEqual(self.runner.invoke(app, ["import"]).exit_code, 0)
 
     def test_init_blank_in_target_dir_and_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:

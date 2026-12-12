@@ -14,7 +14,6 @@ from difycult.core.config import (
 )
 from difycult.core.package import (
     LoadedDifySource,
-    derive_workflow_name,
     load_dify_source,
     slugify_workflow_name,
 )
@@ -261,26 +260,6 @@ def unpack_dsl(
     source = load_dify_source(src_path)
     return _unpack_loaded_source(
         target_wf_dir,
-        source,
-        dist_dir=dist_dir,
-        include_tools=include_tools,
-    )
-
-
-def import_workflow(
-    file_path: str,
-    target_dir: Optional[str] = None,
-    dist_dir: Optional[str] = None,
-    include_tools: bool = False,
-) -> str:
-    """Import a Dify DSL (.yml/.yaml) or App Package (.ifpkg) into target_dir (default: ./<derived_name>)."""
-    src_path = os.path.abspath(file_path)
-    source = load_dify_source(src_path)
-    dest_dir = os.path.abspath(target_dir) if target_dir else os.path.abspath(
-        os.path.join(os.getcwd(), derive_workflow_name(source))
-    )
-    return _unpack_loaded_source(
-        dest_dir,
         source,
         dist_dir=dist_dir,
         include_tools=include_tools,

@@ -116,8 +116,7 @@ Run commands with `difycult <command> [arguments] [options]`.
 
 | Command | Category | Usage & Key Options | Description |
 |---|---|---|---|
-| **`init`** | Setup | `difycult init [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]` | Initialize a blank `Start -> Code -> End` workflow directory (or import from `.yml`/`.yaml`/`.ifpkg`). |
-| **`import`** | Import | `difycult import <file> [<dir>] [--include-tools]` | Import a Dify DSL (`.yml`/`.yaml`) or App Package (`.ifpkg`) into `<dir>` (or `./<derived_name>`). |
+| **`init`** | Setup | `difycult init [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]` | Initialize a blank `Start -> Code -> End` workflow directory (or scaffold from `.yml`/`.yaml`/`.ifpkg`). |
 | **`test`** | Develop | `difycult test [unittest args...]` | Run unit tests (`tests/`) for the workflow. |
 | **`lint`** | Validate | `difycult lint [--strict]` | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets. |
 | **`build`** | Compile | `difycult build [--inject-env \| --no-inject-env] [--out <path>]` | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`. |
@@ -133,7 +132,7 @@ Run commands with `difycult <command> [arguments] [options]`.
 
 ## 5. Basic Development Workflows
 
-### Scenario A: Create a Blank Workflow or Import a DSL / `.ifpkg`
+### Scenario A: Create a Blank Workflow or Scaffold from a DSL / `.ifpkg`
 
 ```bash
 # 1a. Initialize a blank Start -> Code -> End workflow in ./my-wf (or `.`)
@@ -141,7 +140,6 @@ difycult init ./my-wf
 
 # 1b. Or initialize directly from an exported Dify Studio DSL (.yml/.yaml) or App Package (.ifpkg)
 difycult init ./my-wf --from path/to/export.ifpkg
-# (or shorthand: `difycult import path/to/export.ifpkg [./my-wf]`)
 
 # 2. Fill in API keys and workflow environment variables in .env
 cd my-wf

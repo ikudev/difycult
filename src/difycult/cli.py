@@ -14,7 +14,7 @@ from difycult.commands.init import DEFAULT_DSL_VERSION, init_workflow
 from difycult.commands.lint import run_lint
 from difycult.commands.pull import pull_workflow
 from difycult.commands.test import run_unit_tests
-from difycult.commands.unpack import import_workflow, unpack_dsl
+from difycult.commands.unpack import unpack_dsl
 from difycult.commands.upload import upload_dsl
 from difycult.core.config import set_dist_dir, set_workflow_dir
 
@@ -130,44 +130,6 @@ def cmd_init(
                 dist_dir=resolved_dist,
                 include_tools=include_tools,
                 dsl_version=dsl_version,
-            ),
-            0,
-        )[1]
-    )
-
-
-@app.command("import")
-def cmd_import(
-    ctx: typer.Context,
-    file: Annotated[
-        Path,
-        typer.Argument(help="Path to a Dify DSL (.yml/.yaml) or App Package (.ifpkg) file."),
-    ],
-    directory: Annotated[
-        Optional[Path],
-        typer.Argument(help="Optional target workflow directory (defaults to ./<derived_name>)."),
-    ] = None,
-    include_tools: Annotated[
-        bool,
-        typer.Option(
-            "--include-tools/--no-include-tools",
-            help="Also unpack bundled workflow tools from .ifpkg v2 packages.",
-        ),
-    ] = False,
-    workflow_dir: WorkflowDirOpt = None,
-    dist_dir: DistDirOpt = None,
-) -> None:
-    """Import a Dify DSL (.yml/.yaml) or App Package (.ifpkg) into a workflow directory."""
-    root_obj = ctx.obj or {}
-    effective_dir = directory or workflow_dir or root_obj.get("workflow_dir")
-    dist_choice = dist_dir or root_obj.get("dist_dir")
-    _run_guarded(
-        lambda: (
-            import_workflow(
-                str(file),
-                target_dir=str(effective_dir) if effective_dir else None,
-                dist_dir=str(dist_choice) if dist_choice else None,
-                include_tools=include_tools,
             ),
             0,
         )[1]
