@@ -2,7 +2,7 @@
 
 ## 1. Layout & `template.yml` contract
 
-`difycult scaffold import`, `difycult scaffold unpack`, `difycult sync pull`, and `difycult llm extract` store each LLM node in a standalone Google **Dotprompt** file (`prompts/<slug>.prompt`, parsed by `dotpromptz`):
+`difycult scaffold import`, `difycult scaffold unpack`, `difycult sync pull`, and `difycult eval extract` store each LLM node in a standalone Google **Dotprompt** file (`prompts/<slug>.prompt`, parsed by `dotpromptz`):
 
 ```text
 my-dify-workflow/
@@ -21,7 +21,7 @@ data:
 ```
 
 - **Re-unpacking preserves paths:** Existing `prompt_template: "@file:..."` paths are matched by `node_id` so custom `.prompt` filenames survive `difycult sync unpack` / `difycult sync pull`.
-- **Legacy migration:** Existing per-message `@file:prompts/<slug>/<role>.md` entries still lint and build; run `difycult llm extract` to migrate them into unified `prompts/<slug>.prompt` files.
+- **Legacy migration:** Existing per-message `@file:prompts/<slug>/<role>.md` entries still lint and build; run `difycult eval extract` to migrate them into unified `prompts/<slug>.prompt` files.
 
 ## 2. Frontmatter reference
 

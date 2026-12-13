@@ -5,7 +5,7 @@ description: >
   Dotprompt files (prompts/<slug>.prompt with YAML frontmatter model/config,
   Picoschema or JSON Schema input/output contracts, dify.* selector bindings,
   and Handlebars role templates). Use when creating new LLM prompts from specs,
-  extracting inline prompts via `difycult llm extract`, updating system/user
+  extracting inline prompts via `difycult eval extract`, updating system/user
   instructions or structured outputs, or migrating legacy .md prompt files.
 metadata:
   author: difycult
@@ -17,20 +17,20 @@ metadata:
     install: "uv tool install git+https://github.com/ikudev/difycult.git"
 ---
 
-# Author & extract Dify LLM Dotprompts (`difycult llm`)
+# Author & extract Dify LLM Dotprompts (`difycult eval`)
 
 LLM node prompts follow Google's **Dotprompt** specification (`prompts/<slug>.prompt`) parsed with `dotpromptz` and linked via `prompt_template: "@file:prompts/<slug>.prompt"` in `template.yml`. Each `.prompt` file is the single source of truth for the node's `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable selectors, and Handlebars messages.
 
-## 1. Inspect or extract existing prompts (`difycult llm`)
+## 1. Inspect or extract existing prompts (`difycult eval`)
 
 ```bash
-difycult llm status -C <dir>              # prompt extraction status, schema, & eval readiness
-difycult llm status -C <dir> --json
-difycult llm extract -C <dir>             # extract inline or legacy .md prompts -> prompts/<slug>.prompt
-difycult llm extract -C <dir> --node <id_or_slug>
+difycult eval status -C <dir>             # prompt extraction status, schema, & eval readiness
+difycult eval status -C <dir> --json
+difycult eval extract -C <dir>            # extract inline or legacy .md prompts -> prompts/<slug>.prompt
+difycult eval extract -C <dir> --node <id_or_slug>
 ```
 
-`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts to `prompts/<slug>.prompt` automatically. Run `difycult llm extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
+`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts to `prompts/<slug>.prompt` automatically. Run `difycult eval extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
 
 ## 2. Generate a new `.prompt` file from scratch
 

@@ -365,7 +365,7 @@ def extract_llm_prompts(
                 continue
             if n.get("prompt_format") != "dotprompt":
                 planned.append(f"prompts/{n['slug']}.prompt")
-        print(f"[llm extract] Dry run: would extract {len(planned)} Dotprompt file(s).")
+        print(f"[eval extract] Dry run: would extract {len(planned)} Dotprompt file(s).")
         return {"extracted_nodes": 0, "written_files": planned, "dry_run": True}
 
     existing_prompts = _existing_prompt_map(template_path)
@@ -379,9 +379,9 @@ def extract_llm_prompts(
     if written_files:
         with open(template_path, "w", encoding="utf-8") as f:
             yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
-        print(f"[llm extract] Extracted {len(written_files)} Dotprompt file(s) across {extracted_nodes} node(s).")
+        print(f"[eval extract] Extracted {len(written_files)} Dotprompt file(s) across {extracted_nodes} node(s).")
     else:
-        print("[llm extract] All selected LLM prompts are already extracted as Dotprompt files.")
+        print("[eval extract] All selected LLM prompts are already extracted as Dotprompt files.")
 
     return {"extracted_nodes": extracted_nodes, "written_files": written_files, "dry_run": False}
 

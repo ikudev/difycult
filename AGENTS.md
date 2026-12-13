@@ -56,7 +56,7 @@ src/difycult/
     generator.py            Native `pydantic-evals` YAML dataset generator (`eval generate`)
     runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `eval compare`
     analyzer.py             LLM eval failure clustering and triage (`eval analyze`)
-    cmd_llm.py              `difycult llm` (`status`, `extract`) & `difycult eval` (`generate`, `run`, `analyze`, `compare`)
+    cmd_llm.py              `difycult eval` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`

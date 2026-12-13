@@ -1,4 +1,4 @@
-"""Typer commands for `difycult llm` (`status`, `extract`) and `difycult eval` (`generate`, `run`, `analyze`, `compare`)."""
+"""Typer commands for `difycult eval` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)."""
 from __future__ import annotations
 
 import json
@@ -13,21 +13,14 @@ from difycult.llm.generator import generate_llm_evals
 from difycult.llm.prompts import extract_llm_prompts, inspect_llm_nodes
 from difycult.llm.runner import compare_llm_reports, run_llm_evals
 
-llm_app = typer.Typer(
-    name="llm",
-    help="Inspect and extract Dify LLM node prompts (Google Dotprompt .prompt files).",
-    no_args_is_help=True,
-)
-
 eval_app = typer.Typer(
     name="eval",
-    help="Generate, run, analyze, and compare per-LLM-node evaluations (pydantic-evals).",
+    help="Extract LLM Dotprompts and generate, run, analyze, and compare LLM node evaluations (pydantic-evals).",
     no_args_is_help=True,
 )
-llm_eval_app = eval_app
 
 
-@llm_app.command("status")
+@eval_app.command("status")
 def cmd_llm_status(
     ctx: typer.Context,
     as_json: Annotated[bool, typer.Option("--json", help="Output LLM node status as JSON.")] = False,
@@ -80,7 +73,7 @@ def cmd_llm_status(
     run_guarded(_run)
 
 
-@llm_app.command("extract")
+@eval_app.command("extract")
 def cmd_llm_extract(
     ctx: typer.Context,
     node: Annotated[

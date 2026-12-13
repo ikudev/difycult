@@ -286,9 +286,9 @@ Query: {{query}}
 
             r_strict = self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"])
             self.assertEqual(r_strict.exit_code, 1)
-            self.assertIn("difycult llm extract", r_strict.output)
+            self.assertIn("difycult eval extract", r_strict.output)
 
-            r_ext = self.runner.invoke(app, ["llm", "extract", "-C", wf_dir])
+            r_ext = self.runner.invoke(app, ["eval", "extract", "-C", wf_dir])
             self.assertEqual(r_ext.exit_code, 0, r_ext.output)
             prompt_file = os.path.join(wf_dir, "prompts", "l1_summarize_text.prompt")
             self.assertTrue(os.path.isfile(prompt_file))
@@ -324,8 +324,8 @@ Query: {{query}}
                 self.runner.invoke(app, ["build", "-C", leg_dir, "--no-inject-env"]).exit_code,
                 0,
             )
-            # Migrate legacy -> prompts/l1_legacy.prompt via `difycult llm extract`
-            self.assertEqual(self.runner.invoke(app, ["llm", "extract", "-C", leg_dir]).exit_code, 0)
+            # Migrate legacy -> prompts/l1_legacy.prompt via `difycult eval extract`
+            self.assertEqual(self.runner.invoke(app, ["eval", "extract", "-C", leg_dir]).exit_code, 0)
             self.assertTrue(os.path.isfile(os.path.join(leg_dir, "prompts", "l1_legacy.prompt")))
 
             # C) template_builder Graph.llm(..., prompt_file=...)
@@ -383,8 +383,8 @@ Summarize ({{max_words}} words max): {{query}}
                 "google-gla:gemini-2.5-flash",
             )
 
-            # 1) llm status reports dotprompt format and inputs
-            r_status = self.runner.invoke(app, ["llm", "status", "-C", wf_dir, "--json"])
+            # 1) eval status reports dotprompt format and inputs
+            r_status = self.runner.invoke(app, ["eval", "status", "-C", wf_dir, "--json"])
             self.assertEqual(r_status.exit_code, 0, r_status.output)
             st = json.loads(r_status.stdout)
             self.assertEqual(st["nodes"][0]["prompt_format"], "dotprompt")
@@ -482,10 +482,10 @@ Summarize ({{max_words}} words max): {{query}}
             self.assertEqual(cmp_data["regressions"], [])
             self.assertEqual(cmp_data["pass_rate_delta"], 50.0)
 
-    def test_eval_and_llm_cli_group_separation(self):
+    def test_eval_and_e2e_cli_group_separation(self):
         r_eval = self.runner.invoke(app, ["eval", "--help"])
         self.assertEqual(r_eval.exit_code, 0, r_eval.output)
-        for sub in ("generate", "run", "analyze", "compare"):
+        for sub in ("status", "extract", "generate", "run", "analyze", "compare"):
             self.assertIn(sub, r_eval.stdout)
         self.assertNotIn("validate", r_eval.stdout)
 
@@ -494,12 +494,8 @@ Summarize ({{max_words}} words max): {{query}}
         for sub in ("generate", "validate", "run", "analyze", "compare"):
             self.assertIn(sub, r_e2e.stdout)
 
-        r_llm = self.runner.invoke(app, ["llm", "--help"])
-        self.assertEqual(r_llm.exit_code, 0, r_llm.output)
-        self.assertIn("status", r_llm.stdout)
-        self.assertIn("extract", r_llm.stdout)
-        self.assertNotIn("generate", r_llm.stdout)
-        self.assertNotIn("compare", r_llm.stdout)
+        r_llm = self.runner.invoke(app, ["llm"])
+        self.assertNotEqual(r_llm.exit_code, 0)
 
     def test_lint_forbids_code_node_prompt_generation_and_allows_data_params(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -312,7 +312,7 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                     resolved_msgs.append((role, prompt_text))
                 elif isinstance(text, str) and text.strip():
                     warnings.append(
-                        f"{label(nid)} has inline LLM prompt text instead of @file: (run 'difycult llm extract' or move it to prompts/)"
+                        f"{label(nid)} has inline LLM prompt text instead of @file: (run 'difycult eval extract' or move it to prompts/)"
                     )
                     resolved_msgs.append((role, text))
             _check_code_prompt_generation(nid, label, by_id, resolved_msgs, errors)
