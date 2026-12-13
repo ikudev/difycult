@@ -26,6 +26,7 @@ app = typer.Typer(
         "  difycult scaffold import f.yml  Scaffold from an exported DSL or .ifpkg archive\n"
         "  difycult test generate          Generate zero-dependency unit tests for Code nodes\n"
         "  difycult test run               Run unit tests for Code nodes\n"
+        "  difycult test evaluate          Evaluate unit test quality, sandbox rules, and failures\n"
         "  difycult check                  Run unit tests, lint, and compile dist/<name>.yml\n"
         "  difycult eval generate          Generate starter E2E test cases and fixtures\n"
         "  difycult eval validate          Validate e2e/testcases.json offline\n"

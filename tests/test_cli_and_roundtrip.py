@@ -136,7 +136,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
         for group, subs in (
             ("scaffold", ("create", "import", "unpack")),
-            ("test", ("run", "generate", "status")),
+            ("test", ("run", "generate", "status", "evaluate")),
             ("eval", ("generate", "validate", "run", "analyze", "compare")),
             ("sync", ("pull", "download", "upload", "unpack")),
         ):

@@ -1,11 +1,11 @@
 ---
 name: difycult-test
 description: >
-  Audit unit test coverage, generate zero-dependency unittest suites from
-  template.yml, write behavior/boundary/error-path tests for Dify Code nodes,
-  and run targeted or full unit test suites. Use when creating unit tests for
-  new or unpacked Code nodes, replacing test_callable stubs, turning E2E
-  failures into local regression tests, or running difycult test.
+  Generate, run, evaluate, and fix unit tests for Dify Code nodes (nodes/*.py).
+  Covers coverage auditing (difycult test status), zero-dependency contract test
+  generation (difycult test generate), targeted/full execution (difycult test run),
+  test quality & Dify sandbox evaluation (difycult test evaluate), and root-cause
+  fixing of failing Code nodes or unit tests.
 metadata:
   author: difycult
   license: MIT
@@ -16,60 +16,27 @@ metadata:
     install: "uv tool install git+https://github.com/ikudev/difycult.git"
 ---
 
-# Unit test Dify Code nodes (`difycult test`)
+# Generate, run, evaluate, and fix Code node unit tests (`difycult test`)
 
 Generated workflow directories have **zero dependency** on `difycult` — every `tests/test_<module>.py` uses Python's built-in `unittest` module and imports only `from nodes.<module> import main`.
 
-## 1. Audit coverage (`difycult test status`)
+## 1. Audit & Generate (`status` -> `generate`)
+
+Check coverage across all `@file:` Code nodes in `template.yml`:
 
 ```bash
-difycult test status -C <dir>           # or --json
+difycult test status -C <dir>                    # tested / stub / missing
+difycult test generate -C <dir> --replace-stubs  # create missing + upgrade unpack stubs
+difycult test generate -C <dir> --node n1_main   # target one node (module, id, or title)
 ```
 
-Each `@file:` Code node in `template.yml` is reported as:
-- `missing`: no `tests/test_<module>.py` file exists yet.
-- `stub`: only the minimal `test_callable` stub emitted by `unpack` exists.
-- `tested`: real `test_*` methods exist beyond `test_callable`.
+Then read `references/generate-unit-tests.md` and `references/unit-test-patterns.md` to expand the generated contract baseline (`DECLARED_OUTPUTS`, `OUTPUT_TYPES`, `SAMPLE_INPUTS`, `EMPTY_INPUTS`) with real domain assertions, fenced LLM JSON cases, dict-vs-JSON-string `object` variants, boundary values, and scrubbed `tests/fixtures/` payloads.
 
-## 2. Generate contract-aware suites (`difycult test generate`)
-
-Generate tests directly from `template.yml` (`variables` + `outputs`) and `nodes/*.py`:
-
-```bash
-difycult test generate -C <dir>                    # create missing test files only
-difycult test generate -C <dir> --replace-stubs    # also upgrade unpack's test_callable stubs
-difycult test generate -C <dir> --node n1_main     # target one node (module, id, or title)
-difycult test generate -C <dir> --dry-run          # preview without writing
-```
-
-Generated files assert:
-- `callable(main)`
-- `set(out) == DECLARED_OUTPUTS` and Dify output types (`OUTPUT_TYPES`) on `SAMPLE_INPUTS`
-- `set(out) == DECLARED_OUTPUTS` on `EMPTY_INPUTS` (catching missing keys on empty/early paths)
-
-Existing non-stub test files are never overwritten unless `--force` is passed.
-
-## 3. Expand with real behavior & error-path tests
-
-Generated contract tests are a starting baseline. Expand every `tests/test_<module>.py` to cover:
-
-1. **Happy path** with realistic values matching downstream expectations.
-2. **Every early return / error path**, asserting `set(out) == DECLARED_OUTPUTS` and the expected error message.
-3. **Upstream input-shape variants**:
-   - LLM `text` wrapped in ` ```json ... ``` ` fences or extra prose;
-   - `object` inputs arriving either as `dict` or JSON `str`;
-   - `file` inputs as metadata dicts copied from `e2e/output/run_*/<case>.json` (`node_executions`).
-4. **Boundary cases**: empty lists, zero, `None`, missing optional keys.
-5. **Keyword calls**: always call `main(**...)` or `main(arg=...)` so reordered YAML `variables` fail loudly.
-
-Read `references/unit-test-patterns.md` for copy-ready patterns and fixture conventions (`tests/fixtures/`).
-
-## 4. Run unit tests (`difycult test run`)
+## 2. Run (`difycult test run`)
 
 ```bash
 difycult test run -C <dir>                    # full discovery across tests/test_*.py
 difycult test run -C <dir> --node n1_main -v  # run one Code node's test module verbosely
-difycult check -C <dir> --strict              # run unit tests + static lint + DSL build
 ```
 
 Verify standalone execution (no `difycult` on `PYTHONPATH`):
@@ -78,8 +45,39 @@ Verify standalone execution (no `difycult` on `PYTHONPATH`):
 python3 -m unittest discover -s tests -p "test_*.py" -t .
 ```
 
+## 3. Evaluate (`difycult test evaluate`)
+
+Evaluate both **test execution** and **test/sandbox quality**:
+
+```bash
+difycult test evaluate -C <dir>               # run + audit coverage, assertions & sandbox rules
+difycult test evaluate -C <dir> --strict      # fail on any coverage, quality, or sandbox warning
+difycult test evaluate -C <dir> --json        # machine-readable verdict, warnings & failure clusters
+```
+
+`evaluate` checks:
+- **Pass/fail counts** across `tests/test_*.py` and classifies failures into actionable clusters.
+- **Coverage status**: flags `missing` or `stub`-only Code nodes.
+- **Test quality**: verifies keyword-argument calls (`main(arg=...)` so signature reorders fail loudly), output-key completeness checks (`set(out) == DECLARED_OUTPUTS`), and boundary/error-path coverage (`test_count >= 2`).
+- **Dify sandbox rules**: flags disallowed imports (`requests`, `httpx`, `urllib`, `subprocess`, `threading`, `difycult`, sibling `nodes.*`), `os.environ` / `os.getenv`, and file `open()` inside `nodes/*.py`.
+
+## 4. Fix (`references/evaluate-and-fix.md`)
+
+When `difycult test evaluate` reports `FAIL` or `WARN`:
+
+1. Read `references/evaluate-and-fix.md` and inspect `failure_clusters` + `warnings` first.
+2. Triage whether the root cause lives in `nodes/<module>.py`, `template.yml` (`difycult-develop`), or outdated test expectations — **never weaken or delete assertions to hide a real bug**.
+3. Fix the issue, rerun targeted tests (`difycult test run -C <dir> --node <module> -v`), then confirm the full gate passes cleanly:
+
+```bash
+difycult test evaluate -C <dir> --strict
+difycult check -C <dir> --strict
+```
+
 ## References
 
 | File | Read when |
 |---|---|
+| `references/generate-unit-tests.md` | Generating contract tests with `difycult test generate` and expanding them with real cases & fixtures |
 | `references/unit-test-patterns.md` | Writing behavior, fenced-JSON, error-path, fixture, or E2E regression tests for Code nodes |
+| `references/evaluate-and-fix.md` | Interpreting `difycult test evaluate` warnings/clusters and running the unit-test fix loop |

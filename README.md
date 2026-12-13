@@ -88,7 +88,7 @@ uv run difycult --help
 | `difycult-workflow` | Master lifecycle orchestrator: orient with `difycult info`, design `.difycult-spec.md`, coordinate stages, preserve code & secrets |
 | `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
 | `difycult-develop`  | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
-| `difycult-test`     | Audit Code node test coverage (`test status`), generate zero-dependency suites (`test generate`), and run `difycult test run` |
+| `difycult-test`     | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
 | `difycult-eval`     | Design `e2e/test_spec.md`, generate cases/fixtures (`eval generate`), validate, run, analyze/fix failures (`eval analyze`), compare, and write `report.md` |
 | `difycult-deploy`   | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
@@ -146,6 +146,7 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`test status`**     | Test        | `difycult test status [--json]`                                                               | Inspect Code nodes in `template.yml` and report unit test status (`tested`/`stub`/`missing`).        |
 | **`test generate`**   | Test        | `difycult test generate [--node <name>] [--replace-stubs] [--force] [--dry-run]`              | Generate zero-dependency `unittest` files from `template.yml` contracts.                                 |
 | **`test run`**        | Test        | `difycult test run [--node <name>] [unittest args...]`                                        | Run unit tests (`tests/`) for all or selected Code nodes.                                                  |
+| **`test evaluate`**   | Test        | `difycult test evaluate [--node <name>] [--strict] [--json]`                                  | Run unit tests, audit test quality & Dify sandbox rules, and cluster failures for fixing.                  |
 | **`lint`**            | Develop     | `difycult lint [--strict]`                                                                    | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets.       |
 | **`build`**           | Develop     | `difycult build [--inject-env \| --no-inject-env] [--out <path>]`                              | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`.                              |
 | **`check`**           | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                    | Run **`test` -> `lint` -> `build`** in sequence.                                                 |
@@ -185,8 +186,9 @@ difycult info
 difycult test status
 difycult test generate --replace-stubs
 
-# 2. Edit nodes/*.py, tests/test_*.py, or template.yml and run targeted unit tests
+# 2. Edit nodes/*.py, tests/test_*.py, or template.yml and run/evaluate unit tests
 difycult test run --node n1_main -v
+difycult test evaluate --strict
 
 # 3. Run unit tests, static lint, and DSL compilation together
 difycult check --strict

@@ -201,6 +201,57 @@ class TestUnitTestCommands(unittest.TestCase):
             self.assertNotEqual(r_bad.exit_code, 0)
             self.assertIn("No Code node matches", r_bad.output)
 
+    def test_test_evaluate_pass_warn_strict_and_failure_triage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = os.path.join(tmp, "wf")
+            _two_node_workflow(wf_dir)
+
+            # 1) Initial state has stub + missing node -> WARN (0), FAIL under --strict (1)
+            r_warn = self.runner.invoke(app, ["test", "evaluate", "-C", wf_dir, "--json"])
+            self.assertEqual(r_warn.exit_code, 0, r_warn.output)
+            warn_data = json.loads(r_warn.stdout)
+            self.assertEqual(warn_data["verdict"], "WARN")
+            self.assertGreaterEqual(len(warn_data["warnings"]), 2)
+
+            r_strict_fail = self.runner.invoke(app, ["test", "evaluate", "-C", wf_dir, "--strict"])
+            self.assertEqual(r_strict_fail.exit_code, 1, r_strict_fail.output)
+
+            # 2) Generate tests -> PASS under --strict
+            self.assertEqual(
+                self.runner.invoke(app, ["test", "generate", "-C", wf_dir, "--replace-stubs"]).exit_code,
+                0,
+            )
+            r_pass = self.runner.invoke(app, ["test", "evaluate", "-C", wf_dir, "--strict", "--json"])
+            self.assertEqual(r_pass.exit_code, 0, r_pass.output)
+            pass_data = json.loads(r_pass.stdout)
+            self.assertEqual(pass_data["verdict"], "PASS")
+            self.assertEqual(pass_data["warnings"], [])
+            self.assertEqual(pass_data["execution"]["tests_run"], 6)
+            self.assertEqual(pass_data["execution"]["passed"], 6)
+
+            # 3) Break n1_parse with a sandbox violation + missing output key on empty input -> FAIL + triage
+            with open(os.path.join(wf_dir, "nodes", "n1_parse.py"), "w", encoding="utf-8") as f:
+                f.write(
+                    "import urllib.request\n"
+                    "def main(raw: str, limit: int) -> dict:\n"
+                    "    if not raw:\n"
+                    "        return {'items': []}\n"
+                    "    return {'items': [raw], 'count': limit, 'ok': True}\n"
+                )
+            r_broken = self.runner.invoke(app, ["test", "evaluate", "-C", wf_dir, "--json"])
+            self.assertEqual(r_broken.exit_code, 1, r_broken.output)
+            broken_data = json.loads(r_broken.stdout)
+            self.assertEqual(broken_data["verdict"], "FAIL")
+            self.assertTrue(any("urllib.request" in w for w in broken_data["warnings"]))
+            categories = {c["category"] for c in broken_data["failure_clusters"]}
+            self.assertIn("contract_missing_output_key", categories)
+
+            # Human output renders nicely too
+            r_human = self.runner.invoke(app, ["test", "evaluate", "-C", wf_dir])
+            self.assertEqual(r_human.exit_code, 1, r_human.output)
+            self.assertIn("Verdict  : FAIL", r_human.stdout)
+            self.assertIn("Failure clusters", r_human.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

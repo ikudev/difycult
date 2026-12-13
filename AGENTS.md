@@ -47,7 +47,8 @@ src/difycult/
     __init__.py
     runner.py               Code node inspection, `test status`, and `test run`
     generator.py            Zero-dependency Code node `unittest` generator (`test generate`)
-    cmd_test.py             `difycult test` (`run`, `generate`, `status`)
+    evaluator.py            Unit test execution, quality/sandbox audit, and failure triage (`test evaluate`)
+    cmd_test.py             `difycult test` (`run`, `generate`, `status`, `evaluate`)
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`

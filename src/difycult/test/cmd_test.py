@@ -7,12 +7,13 @@ from typing import Annotated, List, Optional
 import typer
 
 from difycult._cli_helpers import WorkflowDirOpt, resolve_dirs, run_guarded
+from difycult.test.evaluator import evaluate_unit_tests
 from difycult.test.generator import generate_unit_tests
 from difycult.test.runner import inspect_code_nodes, run_unit_tests
 
 test_app = typer.Typer(
     name="test",
-    help="Run, generate, and inspect unit tests for Code nodes.",
+    help="Generate, run, evaluate, and inspect unit tests for Code nodes.",
     no_args_is_help=True,
 )
 
@@ -111,5 +112,58 @@ def cmd_test_status(
                 "\nHint: Run 'difycult test generate --replace-stubs' to generate/upgrade contract tests."
             )
         return 0
+
+    run_guarded(_run)
+
+
+@test_app.command("evaluate")
+def cmd_test_evaluate(
+    ctx: typer.Context,
+    node: Annotated[
+        Optional[List[str]],
+        typer.Option("--node", help="Target Code node module, node ID, or title (repeatable)."),
+    ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Fail if any coverage, quality, or sandbox warning is present."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Output evaluation report as JSON.")] = False,
+    workflow_dir: WorkflowDirOpt = None,
+) -> None:
+    """Run unit tests, audit test quality & Dify sandbox rules, and triage failures."""
+    wf_dir, _ = resolve_dirs(ctx, workflow_dir)
+
+    def _run() -> int:
+        report = evaluate_unit_tests(
+            workflow_dir=wf_dir,
+            nodes=list(node) if node else None,
+            strict=strict,
+        )
+        if as_json:
+            typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            ex = report["execution"]
+            counts = report["counts"]
+            typer.echo(f"Verdict  : {report['verdict']}")
+            typer.echo(
+                f"Executed : {ex['passed']}/{ex['tests_run']} passed "
+                f"({ex['failed']} failed, {ex['errors']} error(s), {ex['skipped']} skipped)"
+            )
+            typer.echo(
+                f"Coverage : {counts['tested']} tested, {counts['stub']} stub, {counts['missing']} missing"
+            )
+            if report["warnings"]:
+                typer.echo(f"\nAudit warnings ({len(report['warnings'])}):")
+                for w in report["warnings"]:
+                    typer.echo(f"  - {w}")
+            if report["failure_clusters"]:
+                typer.echo(f"\nFailure clusters ({len(report['failure_clusters'])}):")
+                for cl in report["failure_clusters"]:
+                    typer.echo(
+                        f"  - [{cl['category']}] {cl['module']} ({cl['count']} test(s): {', '.join(cl['test_ids'])})"
+                    )
+                    typer.echo(f"      Sample : {cl['sample_summary']}")
+                    typer.echo(f"      Fix    : {cl['recommended_action']} (skill: {cl['handoff_skill']})")
+        return 1 if report["verdict"] == "FAIL" else 0
 
     run_guarded(_run)
