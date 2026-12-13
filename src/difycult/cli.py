@@ -10,6 +10,7 @@ from difycult.deploy.cmd_deploy import register_deploy_command
 from difycult.dev.cmd_dev import register_dev_commands
 from difycult.eval.cmd_eval import eval_app
 from difycult.info.cmd_info import register_info_command
+from difycult.llm.cmd_llm import llm_app
 from difycult.scaffold.cmd_scaffold import register_scaffold_commands
 from difycult.setup.cmd_setup import register_setup_command
 from difycult.setup.cmd_update import register_update_command
@@ -27,6 +28,9 @@ app = typer.Typer(
         "  difycult test generate          Generate zero-dependency unit tests for Code nodes\n"
         "  difycult test run               Run unit tests for Code nodes\n"
         "  difycult test evaluate          Evaluate unit test quality, sandbox rules, and failures\n"
+        "  difycult llm extract            Extract LLM node prompts into prompts/<slug>/<role>.md\n"
+        "  difycult llm generate           Generate pydantic-evals datasets for LLM nodes\n"
+        "  difycult llm run --dry-run      Validate LLM prompts & placeholders offline\n"
         "  difycult check                  Run unit tests, lint, and compile dist/<name>.yml\n"
         "  difycult eval generate          Generate starter E2E test cases and fixtures\n"
         "  difycult eval validate          Validate e2e/testcases.json offline\n"
@@ -73,6 +77,7 @@ register_info_command(app)
 register_scaffold_commands(app)
 register_dev_commands(app)
 app.add_typer(test_app, name="test")
+app.add_typer(llm_app, name="llm")
 app.add_typer(eval_app, name="eval")
 app.add_typer(sync_app, name="sync")
 register_deploy_command(app)

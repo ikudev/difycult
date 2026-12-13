@@ -25,9 +25,10 @@ Work through the stages in order. At the start of each stage, and again after co
 | 2. Design & spec | this one (`references/design.md` for non-trivial workflows) | User approved `.difycult-spec.md` (new workflows or major graph/capability changes) |
 | 3. Scaffold / Import | `difycult-scaffold` | `difycult info` shows the workflow, `difycult check --no-inject-env` passes, and `.env` is configured |
 | 4. Develop | `difycult-develop` | `difycult lint --strict` and `difycult build` succeed |
-| 5. Unit test | `difycult-test` | `difycult test evaluate --strict` and `difycult check --strict` pass with `PASS` |
-| 6. Evaluate | `difycult-eval` | `difycult eval validate` passes and user-approved `difycult eval run` meets every assertion |
-| 7. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
+| 5. Unit test Code nodes | `difycult-test` | `difycult test evaluate --strict` and `difycult check --strict` pass with `PASS` |
+| 6. Prompt & eval LLM nodes | `difycult-llm` | Prompts extracted (`prompts/`), `difycult llm run --dry-run` passes, and `difycult llm run` meets node evals |
+| 7. Evaluate end-to-end | `difycult-eval` | `difycult eval validate` passes and user-approved `difycult eval run` meets every assertion |
+| 8. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
 
 Resuming an existing session? Read `.difycult-spec.md` if present, then run `difycult info`.
 

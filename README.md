@@ -28,7 +28,7 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 ## 2. Installation
 
-Requires Python 3.10+ and [`uv`](https://docs.astral.sh/uv/) (plus Node.js/`npx` if installing skills via `npx skills`).
+Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/) (plus Node.js/`npx` if installing skills via `npx skills`).
 
 ### Quick Start (CLI + Skills)
 
@@ -89,6 +89,7 @@ uv run difycult --help
 | `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
 | `difycult-develop`  | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
 | `difycult-test`     | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
+| `difycult-llm`      | Extract LLM prompts (`prompts/<slug>/<role>.md`) and generate, run, analyze, and fix `pydantic-evals` per LLM node |
 | `difycult-eval`     | Design `e2e/test_spec.md`, generate cases/fixtures (`eval generate`), validate, run, analyze/fix failures (`eval analyze`), compare, and write `report.md` |
 | `difycult-deploy`   | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
@@ -112,6 +113,13 @@ my-dify-workflow/
 ├── tests/                                 # Standard Python unittest tests for each Code node
 │   ├── __init__.py
 │   └── test_n1_main.py
+├── prompts/                               # Extracted LLM node prompts (@file:prompts/<slug>/<role>.md)
+│   └── l1_summarize/
+│       ├── system.md
+│       └── user.md
+├── llm_evals/                             # Per-LLM-node pydantic-evals YAML suites & output/
+│   ├── eval_l1_summarize.yaml
+│   └── output/
 └── e2e/                                   # E2E tests against the Dify Workflow API
     ├── test_spec.md                       # Optional Markdown test specification
     ├── testcases.json                     # E2E test case definitions
@@ -147,6 +155,12 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`test generate`**   | Test        | `difycult test generate [--node <name>] [--replace-stubs] [--force] [--dry-run]`              | Generate zero-dependency `unittest` files from `template.yml` contracts.                                 |
 | **`test run`**        | Test        | `difycult test run [--node <name>] [unittest args...]`                                        | Run unit tests (`tests/`) for all or selected Code nodes.                                                  |
 | **`test evaluate`**   | Test        | `difycult test evaluate [--node <name>] [--strict] [--json]`                                  | Run unit tests, audit test quality & Dify sandbox rules, and cluster failures for fixing.                  |
+| **`llm status`**      | LLM         | `difycult llm status [--json]`                                                                | Inspect LLM nodes, prompt extraction status, and `pydantic-evals` dataset readiness.                       |
+| **`llm extract`**     | LLM         | `difycult llm extract [--node <name>] [--dry-run]`                                            | Extract inline LLM prompts into `prompts/<slug>/<role>.md` (`@file:` refs).                                |
+| **`llm generate`**    | LLM         | `difycult llm generate [--node <name>] [--force] [--dry-run]`                                 | Generate starter `pydantic-evals` YAML datasets (`llm_evals/eval_<slug>.yaml`).                          |
+| **`llm run`**         | LLM         | `difycult llm run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run]`              | Run `pydantic-evals` for individual LLM nodes (with `--dry-run` placeholder validation).                   |
+| **`llm analyze`**     | LLM         | `difycult llm analyze [<report_or_run_dir>] [--json]`                                         | Analyze an LLM eval run report and cluster failures for prompt fixing.                                     |
+| **`llm compare`**     | LLM         | `difycult llm compare <baseline.json> <candidate.json> [--json]`                              | Compare two LLM eval `report.json` files for regressions and fixes.                                        |
 | **`lint`**            | Develop     | `difycult lint [--strict]`                                                                    | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets.       |
 | **`build`**           | Develop     | `difycult build [--inject-env \| --no-inject-env] [--out <path>]`                              | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`.                              |
 | **`check`**           | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                    | Run **`test` -> `lint` -> `build`** in sequence.                                                 |

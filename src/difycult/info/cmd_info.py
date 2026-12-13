@@ -15,6 +15,7 @@ from difycult import __version__
 from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
 from difycult._skills_check import discover_installed_skills, find_parent_workspace_skills
 from difycult.core.config import get_workflow_dir, get_workflow_name, resolve_dist_dir
+from difycult.llm.prompts import inspect_llm_nodes
 from difycult.test.runner import inspect_code_nodes
 
 _ENV_STATUS_KEYS = (
@@ -191,6 +192,23 @@ def collect_info(
     except Exception:
         payload["unit_tests"] = {"tested": 0, "stub": 0, "missing": 0}
 
+    try:
+        inspected_llm = inspect_llm_nodes(str(resolved_wf))
+        payload["llm_node_count"] = len(inspected_llm)
+        payload["llm_prompts"] = {
+            "extracted": sum(1 for n in inspected_llm if n["prompt_status"] == "extracted"),
+            "inline": sum(1 for n in inspected_llm if n["prompt_status"] in ("inline", "partial")),
+            "missing_file": sum(1 for n in inspected_llm if n["prompt_status"] == "missing_file"),
+        }
+        payload["llm_evals"] = {
+            "ready": sum(1 for n in inspected_llm if n["eval_status"] == "ready"),
+            "missing": sum(1 for n in inspected_llm if n["eval_status"] != "ready"),
+        }
+    except Exception:
+        payload["llm_node_count"] = 0
+        payload["llm_prompts"] = {"extracted": 0, "inline": 0, "missing_file": 0}
+        payload["llm_evals"] = {"ready": 0, "missing": 0}
+
     return payload
 
 
@@ -221,6 +239,13 @@ def _print_info_human(info: dict[str, Any]) -> None:
         typer.echo(
             f"  Unit tests:       {ut.get('tested', 0)} tested, "
             f"{ut.get('stub', 0)} stub, {ut.get('missing', 0)} missing"
+        )
+        lp = info.get("llm_prompts") or {}
+        le = info.get("llm_evals") or {}
+        typer.echo(
+            f"  LLM nodes:        {info.get('llm_node_count', 0)} total "
+            f"(prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
+            f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing)"
         )
 
         env_ready = info.get("env_readiness") or {}

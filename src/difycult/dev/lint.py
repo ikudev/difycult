@@ -137,6 +137,29 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
         if t not in ENTRY_TYPES and incoming.get(nid, 0) == 0 and not data.get("isInIteration") and not data.get("isInLoop"):
             warnings.append(f"{label(nid)} ({t}) has no incoming edge")
 
+        if t == "llm":
+            pt = data.get("prompt_template")
+            messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                text = msg.get("text", "")
+                if isinstance(text, str) and text.startswith("@file:"):
+                    rel = text[len("@file:"):].strip()
+                    prompt_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
+                    if not os.path.isfile(prompt_path):
+                        errors.append(f"{label(nid)} @file prompt target missing: {prompt_path}")
+                        continue
+                    with open(prompt_path, encoding="utf-8") as pf:
+                        prompt_text = pf.read()
+                    for ref_node, ref_var in TEMPLATE_REF.findall(prompt_text):
+                        check_ref(nid, ref_node, ref_var, f"{{{{#...#}}}} reference in {rel}")
+                elif isinstance(text, str) and text.strip():
+                    warnings.append(
+                        f"{label(nid)} has inline LLM prompt text instead of @file: (run 'difycult llm extract' or move it to prompts/)"
+                    )
+            continue
+
         if t != "code":
             continue
         ref = data.get("code", "")

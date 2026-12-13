@@ -26,6 +26,7 @@ EXPECTED_SKILLS = [
     "difycult-deploy",
     "difycult-develop",
     "difycult-eval",
+    "difycult-llm",
     "difycult-scaffold",
     "difycult-test",
     "difycult-workflow",

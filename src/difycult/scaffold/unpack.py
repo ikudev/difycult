@@ -37,8 +37,9 @@ dist/*.yml
 dist/*.yaml
 dist/*.ifpkg
 
-# E2E outputs
+# E2E and LLM evaluation outputs
 e2e/output/
+llm_evals/output/
 """
 
 # Local-only scaffolding: plain package marker so workflow tests need no difycult dependency.
@@ -62,6 +63,125 @@ def _existing_node_map(template_path: str) -> dict:
         for n in ((doc.get("workflow") or {}).get("graph") or {}).get("nodes", [])
         if isinstance((n.get("data") or {}).get("code"), str) and n["data"]["code"].startswith("@file:")
     }
+
+
+def _existing_prompt_map(template_path: str) -> dict:
+    """Map (node_id, msg_key) -> existing @file:prompts/... path from template.yml."""
+    if not os.path.isfile(template_path):
+        return {}
+    with open(template_path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f) or {}
+    mapping: dict = {}
+    for n in ((doc.get("workflow") or {}).get("graph") or {}).get("nodes", []):
+        data = n.get("data") or {}
+        if data.get("type") != "llm":
+            continue
+        nid = str(n.get("id", ""))
+        pt = data.get("prompt_template")
+        if isinstance(pt, list):
+            for idx, msg in enumerate(pt):
+                if isinstance(msg, dict):
+                    text = msg.get("text")
+                    if isinstance(text, str) and text.startswith("@file:"):
+                        rel = text[len("@file:"):].strip()
+                        msg_key = str(msg.get("id") or f"idx:{idx}")
+                        mapping[(nid, msg_key)] = rel
+                        mapping.setdefault((nid, f"idx:{idx}"), rel)
+        elif isinstance(pt, dict):
+            text = pt.get("text")
+            if isinstance(text, str) and text.startswith("@file:"):
+                mapping[(nid, "prompt")] = text[len("@file:"):].strip()
+    return mapping
+
+
+def _prompt_folder_for_node(
+    nid: str,
+    title: str,
+    llm_idx: int,
+    existing_prompt_map: dict,
+) -> str:
+    for (map_nid, _), rel in existing_prompt_map.items():
+        if map_nid == nid and rel.startswith("prompts/"):
+            parts = rel.split("/")
+            if len(parts) >= 3 and parts[1]:
+                return parts[1]
+    return f"l{llm_idx}_{_slugify(title, nid)}"
+
+
+def extract_prompts_in_dsl(
+    workflow_dir: str,
+    dsl_copy: dict,
+    existing_prompt_map: Optional[dict] = None,
+    *,
+    only_node_ids: Optional[set[str]] = None,
+) -> tuple[int, list[str]]:
+    """Extract inline LLM prompt_template texts into prompts/<slug>/<role>.md files."""
+    existing_map = existing_prompt_map or {}
+    wf = dsl_copy.get("workflow")
+    if not isinstance(wf, dict):
+        return 0, []
+
+    nodes = (wf.get("graph") or {}).get("nodes") or []
+    llm_idx = 0
+    extracted_nodes = 0
+    written_paths: list[str] = []
+
+    for node in nodes:
+        data = node.get("data") or {}
+        if data.get("type") != "llm":
+            continue
+        llm_idx += 1
+        nid = str(node.get("id", ""))
+        if only_node_ids is not None and nid not in only_node_ids:
+            continue
+
+        title = str(data.get("title") or f"llm_{llm_idx}")
+        slug = _prompt_folder_for_node(nid, title, llm_idx, existing_map)
+        pt = data.get("prompt_template")
+        node_touched = False
+
+        if isinstance(pt, list):
+            role_counts: dict[str, int] = {}
+            for msg_idx, msg in enumerate(pt):
+                if not isinstance(msg, dict):
+                    continue
+                role = re.sub(r"[^a-zA-Z0-9_]+", "_", str(msg.get("role") or "message")).strip("_").lower() or "message"
+                role_counts[role] = role_counts.get(role, 0) + 1
+                default_fname = f"{role}.md" if role_counts[role] == 1 else f"{role}_{role_counts[role]}.md"
+
+                msg_id = msg.get("id")
+                rel_path = (
+                    (existing_map.get((nid, str(msg_id))) if msg_id else None)
+                    or existing_map.get((nid, f"idx:{msg_idx}"))
+                    or f"prompts/{slug}/{default_fname}"
+                )
+                text = msg.get("text")
+                if isinstance(text, str) and not text.startswith("@file:"):
+                    abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+                    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+                    rendered = (text.rstrip("\n") + "\n") if text else ""
+                    with open(abs_path, "w", encoding="utf-8") as pf:
+                        pf.write(rendered)
+                    msg["text"] = f"@file:{rel_path}"
+                    written_paths.append(rel_path)
+                    node_touched = True
+        elif isinstance(pt, dict):
+            rel_path = existing_map.get((nid, "prompt")) or f"prompts/{slug}/prompt.md"
+            text = pt.get("text")
+            if isinstance(text, str) and not text.startswith("@file:"):
+                abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+                os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+                rendered = (text.rstrip("\n") + "\n") if text else ""
+                with open(abs_path, "w", encoding="utf-8") as pf:
+                    pf.write(rendered)
+                pt["text"] = f"@file:{rel_path}"
+                written_paths.append(rel_path)
+                node_touched = True
+
+        if node_touched:
+            extracted_nodes += 1
+
+    return extracted_nodes, written_paths
 
 
 def _resolve_default_input_file(workflow_dir: str, resolved_dist: str) -> str:
@@ -114,6 +234,7 @@ def _unpack_dsl_dict(
         wf = {}
 
     existing_map = _existing_node_map(template_path)
+    existing_prompts = _existing_prompt_map(template_path)
     idx = 0
     for node in (wf.get("graph") or {}).get("nodes", []):
         data = node.get("data") or {}
@@ -138,6 +259,12 @@ def _unpack_dsl_dict(
                     f"class Test_{mod_name}(unittest.TestCase):\n    def test_callable(self):\n        self.assertTrue(callable(main))\n\n\n"
                     'if __name__ == "__main__":\n    unittest.main()\n'
                 )
+
+    llm_count, prompt_files = extract_prompts_in_dsl(
+        workflow_dir,
+        dsl_copy,
+        existing_prompt_map=existing_prompts,
+    )
 
     env_names = []
     for ev in wf.get("environment_variables") or []:
@@ -166,7 +293,8 @@ def _unpack_dsl_dict(
         with open(os.path.join(e2e_dir, "testcases.json"), "w", encoding="utf-8") as f:
             f.write(json.dumps({"workflow": wf_name, "cases": []}, ensure_ascii=False, indent=2) + "\n")
 
-    print(f"[unpack] Unpacked {idx} code node(s) from {source_label} -> {workflow_dir}")
+    prompt_note = f", {len(prompt_files)} LLM prompt file(s)" if llm_count else ""
+    print(f"[unpack] Unpacked {idx} code node(s){prompt_note} from {source_label} -> {workflow_dir}")
     return workflow_dir
 
 

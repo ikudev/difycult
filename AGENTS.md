@@ -49,6 +49,13 @@ src/difycult/
     generator.py            Zero-dependency Code node `unittest` generator (`test generate`)
     evaluator.py            Unit test execution, quality/sandbox audit, and failure triage (`test evaluate`)
     cmd_test.py             `difycult test` (`run`, `generate`, `status`, `evaluate`)
+  llm/
+    __init__.py
+    prompts.py              LLM node inspection, `prompts/<slug>/<role>.md` extraction & rendering
+    generator.py            Native `pydantic-evals` YAML dataset generator (`llm generate`)
+    runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `llm compare`
+    analyzer.py             LLM eval failure clustering and triage (`llm analyze`)
+    cmd_llm.py              `difycult llm` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`
@@ -73,6 +80,7 @@ src/difycult/
       difycult-scaffold/
       difycult-develop/
       difycult-test/
+      difycult-llm/
       difycult-eval/
       difycult-deploy/
 skills/                     Top-level mirror of `src/difycult/skills/data/` for `npx skills` / npm
@@ -95,7 +103,7 @@ uv run python -m unittest discover -s tests -v
 uv build --out-dir /tmp/difycult-dist
 ```
 
-Runtime dependencies are `pyyaml>=6.0` and `typer>=0.12.0`. Keep `src/difycult/core/` free of Typer/Rich imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
+Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`). Keep `src/difycult/core/` free of Typer/Rich/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
 
 ## Conventions
 

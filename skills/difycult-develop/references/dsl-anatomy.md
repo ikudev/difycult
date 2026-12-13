@@ -59,7 +59,8 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - edges to missing nodes;
 - references to missing nodes, or to outputs that a Code, Start, HTTP, or Template node doesn't declare;
 - `env.X` references not in `environment_variables`;
-- missing `@file` target;
+- missing `@file` target (`nodes/*.py` or `prompts/<slug>/*.md`);
+- `{{#...#}}` references inside `prompts/<slug>/*.md` pointing to missing nodes/outputs/env vars;
 - `main()` arguments that differ from YAML `variables`;
 - `return {...}` dict literals missing declared `outputs`;
 - environment variable values committed in `template.yml`.
@@ -68,6 +69,6 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 
 - undeclared returned keys;
 - nodes with no incoming edge;
-- inline `code:` instead of `@file:`.
+- inline `code:` or inline LLM `prompt_template` text instead of `@file:`.
 
 `lint` cannot statically check LLM, tool, or other node outputs, dynamically built return dicts, or anything Dify validates only at import time. Run `difycult eval run` to verify runtime behavior in Dify.

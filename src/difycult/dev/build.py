@@ -54,20 +54,38 @@ def build_dsl(
         dsl = yaml.safe_load(f)
 
     count = 0
+    prompt_count = 0
     for node in (dsl.get("workflow") or {}).get("graph", {}).get("nodes", []):
         data = node.get("data", {})
-        if data.get("type") != "code":
-            continue
-        ref = data.get("code", "")
-        if isinstance(ref, str) and ref.startswith("@file:"):
-            rel = ref[len("@file:"):].strip()
-            py_path = os.path.join(wf_dir, rel.replace("/", os.sep))
-            with open(py_path, encoding="utf-8") as pf:
-                code_str = "\n".join(l.rstrip() for l in pf.read().splitlines()).strip() + "\n"
-            expected = [v.get("variable", "") for v in data.get("variables", []) if v.get("variable")]
-            _validate_signature(py_path, code_str, expected, data.get("title", ""), str(node.get("id", "")))
-            data["code"] = code_str
-            count += 1
+        ntype = data.get("type")
+        if ntype == "code":
+            ref = data.get("code", "")
+            if isinstance(ref, str) and ref.startswith("@file:"):
+                rel = ref[len("@file:"):].strip()
+                py_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+                with open(py_path, encoding="utf-8") as pf:
+                    code_str = "\n".join(l.rstrip() for l in pf.read().splitlines()).strip() + "\n"
+                expected = [v.get("variable", "") for v in data.get("variables", []) if v.get("variable")]
+                _validate_signature(py_path, code_str, expected, data.get("title", ""), str(node.get("id", "")))
+                data["code"] = code_str
+                count += 1
+        elif ntype == "llm":
+            pt = data.get("prompt_template")
+            messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                ref = msg.get("text", "")
+                if isinstance(ref, str) and ref.startswith("@file:"):
+                    rel = ref[len("@file:"):].strip()
+                    prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+                    if not os.path.isfile(prompt_path):
+                        raise FileNotFoundError(
+                            f"Prompt file not found for [{node.get('id', '')}] '{data.get('title', '')}': {prompt_path}"
+                        )
+                    with open(prompt_path, encoding="utf-8") as pf:
+                        msg["text"] = pf.read().rstrip("\n")
+                    prompt_count += 1
 
     if inject_env:
         for ev in (dsl.get("workflow") or {}).get("environment_variables", []):
@@ -85,5 +103,6 @@ def build_dsl(
     with open(target, "w", encoding="utf-8") as f:
         f.write(header + yaml.dump(dsl, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120))
 
-    print(f"[build] Transpiled {count} code node(s) -> {target}")
+    prompt_suffix = f", {prompt_count} LLM prompt file(s)" if prompt_count else ""
+    print(f"[build] Transpiled {count} code node(s){prompt_suffix} -> {target}")
     return target

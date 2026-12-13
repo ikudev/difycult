@@ -17,7 +17,7 @@ difycult eval analyze -C <dir> --json
 |---|---|---|
 | `stale_published_app` | An `expect_nodes` node did not run — Dify is still executing an older published graph | Do **not** debug local code. Hand off to `difycult-deploy` to upload/import and **Publish** in Studio, then rerun `--case`. |
 | `node_error` (Code) | A Python Code node raised an exception or omitted a declared output key | Copy `first_failing_node.inputs` into `tests/test_<module>.py` (`difycult-test`), reproduce locally with `difycult test run --node <module>`, fix `nodes/<module>.py` (`difycult-develop`). |
-| `node_error` (LLM / HTTP / Tool) | Upstream API error, invalid JSON/schema, bad template variable, or wrong URL/header | Check `first_failing_node.error` and `inputs`; adjust prompt, `template.yml` parameters, or `[env, NAME]` `.env` values (`difycult-develop`). |
+| `node_error` (LLM / HTTP / Tool) | Upstream API error, invalid JSON/schema, bad template variable, or wrong URL/header | For LLM nodes, edit `prompts/<slug>/*.md` and evaluate in isolation with `difycult-llm` (`difycult llm run` / `analyze`). For HTTP/Tool nodes, check `first_failing_node.error` and `.env` (`difycult-develop`). |
 | `branch_mismatch` | `expect_nodes_absent` node executed | Inspect `if-else` / `question-classifier` conditions and edge `sourceHandle` in `template.yml` (`difycult-develop`). |
 | `output_assertion_mismatch` | Nodes succeeded, but End output failed assertions | Check End `value_selector` wiring or Code/LLM logic. Rerun once to distinguish deterministic bugs from LLM flakiness. |
 | `runner_or_api_error` | HTTP 401/403/404/5xx, missing Start variable, or upload failure | Check `.env` (`DIFY_BASE_URL`, `DIFY_WORKFLOW_API_KEY`) and Start input types. |
