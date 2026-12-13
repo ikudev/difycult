@@ -232,19 +232,19 @@ class TestPackageAndIfpkg(unittest.TestCase):
                     )
                 )
 
-            # 1) `difycult init <dir> --from <file>` without --include-tools skips tools/ and prints hint
+            # 1) `difycult create <dir> --from <file>` without --include-tools skips tools/ and prints hint
             first_dir = os.path.join(tmp, "my_sample_app")
-            r1 = self.runner.invoke(app, ["init", first_dir, "--from", pkg_path])
+            r1 = self.runner.invoke(app, ["create", first_dir, "--from", pkg_path])
             self.assertEqual(r1.exit_code, 0, r1.output)
             self.assertTrue(os.path.isfile(os.path.join(first_dir, "template.yml")))
             self.assertTrue(os.path.isdir(os.path.join(first_dir, "dist")))
             self.assertFalse(os.path.exists(os.path.join(first_dir, "tools", "sub_tool")))
             self.assertIn("--include-tools", r1.output)
 
-            # 2) `difycult init <dir> --from <file> --include-tools` unpacks tools under <dir>/tools/
+            # 2) `difycult scaffold import <file> <dir> --include-tools` unpacks tools under <dir>/tools/
             custom_dir = os.path.join(tmp, "custom_main")
             r2 = self.runner.invoke(
-                app, ["init", custom_dir, "--from", pkg_path, "--include-tools"]
+                app, ["scaffold", "import", pkg_path, custom_dir, "--include-tools"]
             )
             self.assertEqual(r2.exit_code, 0, r2.output)
             self.assertTrue(os.path.isfile(os.path.join(custom_dir, "template.yml")))
@@ -253,14 +253,14 @@ class TestPackageAndIfpkg(unittest.TestCase):
             r_tool_check = self.runner.invoke(app, ["check", "-C", tool_dir, "--no-inject-env"])
             self.assertEqual(r_tool_check.exit_code, 0, r_tool_check.output)
 
-            # 3) `difycult init --from <file.yml>` with no directory argument initializes CWD (.)
+            # 3) `difycult create --from <file.yml>` with no directory argument initializes CWD (.)
             cwd_wf = os.path.join(tmp, "cwd_from_yml")
             os.makedirs(cwd_wf)
             os.chdir(cwd_wf)
             yml_path = os.path.join(tmp, "plain.yml")
             with open(yml_path, "w", encoding="utf-8") as f:
                 yaml.safe_dump(dsl, f, allow_unicode=True)
-            r3 = self.runner.invoke(app, ["init", "--from", yml_path])
+            r3 = self.runner.invoke(app, ["create", "--from", yml_path])
             self.assertEqual(r3.exit_code, 0, r3.output)
             self.assertTrue(os.path.isfile(os.path.join(cwd_wf, "template.yml")))
             self.assertTrue(os.path.isdir(os.path.join(cwd_wf, "dist")))
@@ -277,7 +277,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with open(pkg_in_dist, "wb") as f:
                 f.write(_build_ifpkg_bytes(SAMPLE_DSL, format_version=2))
 
-            r_unpack = self.runner.invoke(app, ["unpack", "-C", wf_dir])
+            r_unpack = self.runner.invoke(app, ["scaffold", "unpack", "-C", wf_dir])
             self.assertEqual(r_unpack.exit_code, 0, r_unpack.output)
 
             out_yml = os.path.join(tmp, "rebuilt.yml")
@@ -345,7 +345,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
 
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_ifpkg):
                 r_pull = self.runner.invoke(
-                    app, ["pull", "-C", wf_dir, "--format", "ifpkg"]
+                    app, ["-C", wf_dir, "sync", "pull", "--format", "ifpkg"]
                 )
             self.assertEqual(r_pull.exit_code, 0, r_pull.output)
             self.assertTrue(os.path.isfile(os.path.join(wf_dir, "dist", "sample_wf.ifpkg")))
@@ -364,7 +364,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
 
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_yaml):
                 r_dl = self.runner.invoke(
-                    app, ["download", "-C", wf_dir, "--format", "yaml"]
+                    app, ["sync", "download", "-C", wf_dir, "--format", "yaml"]
                 )
             self.assertEqual(r_dl.exit_code, 0, r_dl.output)
             self.assertTrue(os.path.isfile(os.path.join(wf_dir, "dist", "sample_wf.yml")))
@@ -382,7 +382,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_upload):
                 r_up_pkg = self.runner.invoke(
                     app,
-                    ["upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.ifpkg")],
+                    ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.ifpkg")],
                 )
             self.assertEqual(r_up_pkg.exit_code, 0, r_up_pkg.output)
             pkg_req = upload_requests[-1]
@@ -396,7 +396,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_upload):
                 r_up_yml = self.runner.invoke(
                     app,
-                    ["upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
+                    ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
                 )
             self.assertEqual(r_up_yml.exit_code, 0, r_up_yml.output)
             yml_req = upload_requests[-1]

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "difycult",
+  "version": "0.1.0",
+  "description": "The Agent CLI for Dify workflows — scaffold, develop, test, lint, evaluate, and sync Dify workflows as code.",
+  "author": { "name": "difycult" },
+  "homepage": "https://github.com/ikudev/difycult",
+  "repository": "https://github.com/ikudev/difycult",
+  "license": "MIT",
+  "keywords": [
+    "dify",
+    "difycult",
+    "workflow",
+    "dsl",
+    "agent-skills",
+    "testing",
+    "evaluation"
+  ]
+}

@@ -1,4 +1,4 @@
-"""Tests for difycult.commands.lint static checks."""
+"""Tests for difycult.dev.lint static checks."""
 import os
 import tempfile
 import unittest
@@ -7,7 +7,7 @@ import yaml
 from typer.testing import CliRunner
 
 from difycult.cli import app
-from difycult.commands.lint import lint_workflow_dir
+from difycult.dev.lint import lint_workflow_dir
 from difycult.core.config import reset_dirs
 
 

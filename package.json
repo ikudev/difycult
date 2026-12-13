@@ -1,7 +1,7 @@
 {
   "name": "difycult",
   "version": "0.1.0",
-  "description": "Agent skills for difycult — CLI toolkit for developing, testing, and syncing Dify workflows as code",
+  "description": "Agent skills for difycult — the Agent CLI for Dify workflows",
   "files": [
     "skills",
     "README.md"
@@ -10,7 +10,9 @@
     "dify",
     "difycult",
     "agent-skills",
+    "antigravity",
     "claude-code",
+    "codex",
     "workflow",
     "dsl"
   ],

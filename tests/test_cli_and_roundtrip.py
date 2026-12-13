@@ -1,5 +1,6 @@
 """CLI tests and end-to-end init/unpack/test/lint/build round-trip tests."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -126,20 +127,31 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
         help_res = self.runner.invoke(app, ["--help"])
         self.assertEqual(help_res.exit_code, 0)
-        for cmd in ("init", "test", "lint", "build", "check", "e2e", "unpack", "download", "upload", "pull", "deploy"):
+        for cmd in ("setup", "update", "info", "create", "scaffold", "test", "lint", "build", "check", "eval", "sync", "deploy"):
             self.assertIn(cmd, help_res.stdout)
-        self.assertNotIn("import ", help_res.stdout)
-        self.assertNotIn("list ", help_res.stdout)
-        self.assertNotIn("workflows-dir", help_res.stdout)
+        for removed in ("init", "e2e", "unpack", "download", "upload", "pull", "push"):
+            self.assertIsNone(re.search(rf"^\│\s+{removed}\b", help_res.stdout, re.MULTILINE))
+            self.assertNotEqual(self.runner.invoke(app, [removed]).exit_code, 0)
         self.assertNotEqual(self.runner.invoke(app, ["import"]).exit_code, 0)
+
+        for group, subs in (
+            ("scaffold", ("create", "import", "unpack")),
+            ("test", ("run", "generate", "status")),
+            ("eval", ("run", "validate", "compare")),
+            ("sync", ("pull", "download", "upload", "unpack")),
+        ):
+            sub_help = self.runner.invoke(app, [group, "--help"])
+            self.assertEqual(sub_help.exit_code, 0, sub_help.output)
+            for sub in subs:
+                self.assertIn(sub, sub_help.stdout)
 
     def test_init_blank_in_target_dir_and_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
 
-            # 1) Blank init into an explicit directory
+            # 1) Blank create into an explicit directory
             target_dir = os.path.join(tmp, "my_wf")
-            res = self.runner.invoke(app, ["init", target_dir])
+            res = self.runner.invoke(app, ["create", target_dir])
             self.assertEqual(res.exit_code, 0, res.output)
             for rel in (
                 "template.yml",
@@ -175,20 +187,20 @@ class TestCliAndRoundtrip(unittest.TestCase):
             self.assertEqual(res_check.exit_code, 0, res_check.output)
             self.assertTrue(os.path.isfile(os.path.join(target_dir, "dist", "my_wf.yml")))
 
-            # Re-running init must not overwrite existing template.yml or nodes/n1_main.py
+            # Re-running create must not overwrite existing template.yml or nodes/n1_main.py
             node_file = os.path.join(target_dir, "nodes", "n1_main.py")
             with open(node_file, "a", encoding="utf-8") as f:
                 f.write("# user edit\n")
-            res_reinit = self.runner.invoke(app, ["init", target_dir])
+            res_reinit = self.runner.invoke(app, ["create", target_dir])
             self.assertEqual(res_reinit.exit_code, 0, res_reinit.output)
             with open(node_file, encoding="utf-8") as f:
                 self.assertIn("# user edit", f.read())
 
-            # 2) Blank init in CWD (.) and running check with no -C
+            # 2) Blank create in CWD (.) and running check with no -C
             cwd_wf = os.path.join(tmp, "cwd_wf")
             os.makedirs(cwd_wf)
             os.chdir(cwd_wf)
-            self.assertEqual(self.runner.invoke(app, ["init"]).exit_code, 0)
+            self.assertEqual(self.runner.invoke(app, ["create"]).exit_code, 0)
             res_cwd_check = self.runner.invoke(app, ["check", "--strict"])
             self.assertEqual(res_cwd_check.exit_code, 0, res_cwd_check.output)
             self.assertTrue(os.path.isfile(os.path.join(cwd_wf, "dist", "cwd_wf.yml")))
@@ -204,7 +216,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
             # Flags before subcommand
             r_init = self.runner.invoke(
-                app, ["-C", wf_a, "init", "--from", export_yml]
+                app, ["-C", wf_a, "create", "--from", export_yml]
             )
             self.assertEqual(r_init.exit_code, 0, r_init.output)
 
@@ -230,10 +242,10 @@ class TestCliAndRoundtrip(unittest.TestCase):
             b_yml = os.path.join(tmp, "b.yml")
 
             self.assertEqual(
-                self.runner.invoke(app, ["unpack", "-C", wf_b, "--file", a_yml]).exit_code,
+                self.runner.invoke(app, ["scaffold", "unpack", "-C", wf_b, "--file", a_yml]).exit_code,
                 0,
             )
-            self.assertEqual(self.runner.invoke(app, ["test", "-C", wf_b]).exit_code, 0)
+            self.assertEqual(self.runner.invoke(app, ["test", "run", "-C", wf_b]).exit_code, 0)
             self.assertEqual(self.runner.invoke(app, ["lint", "-C", wf_b]).exit_code, 0)
             self.assertEqual(
                 self.runner.invoke(
@@ -254,7 +266,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
             wf_dir = os.path.join(tmp, "sample_wf")
             self.assertEqual(
-                self.runner.invoke(app, ["unpack", "-C", wf_dir, "--file", export_yml]).exit_code,
+                self.runner.invoke(app, ["sync", "unpack", "-C", wf_dir, "--file", export_yml]).exit_code,
                 0,
             )
 
@@ -264,7 +276,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
             # Built-in unittest discover runs directly with forwarded flags (e.g. -v)
             self.assertFalse(os.path.exists(os.path.join(wf_dir, "tests", "run_unit_tests.py")))
-            r_test = self.runner.invoke(app, ["test", "-C", wf_dir, "-v"])
+            r_test = self.runner.invoke(app, ["test", "run", "-C", wf_dir, "-v"])
             self.assertEqual(r_test.exit_code, 0, r_test.output)
 
             # Build with inject-env (default) -> <wf_dir>/dist/sample_wf.yml
@@ -285,7 +297,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
                 yaml.safe_dump(SAMPLE_DSL, f, sort_keys=False)
 
             wf_dir = os.path.join(tmp, "sample_wf")
-            self.runner.invoke(app, ["unpack", "-C", wf_dir, "--file", export_yml])
+            self.runner.invoke(app, ["scaffold", "unpack", "-C", wf_dir, "--file", export_yml])
 
             node_path = os.path.join(wf_dir, "nodes", "n1_transform_text.py")
             with open(node_path, "w", encoding="utf-8") as f:

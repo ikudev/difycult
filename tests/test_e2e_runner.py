@@ -1,4 +1,4 @@
-"""Tests for difycult.core.e2e_runner and `difycult e2e` command."""
+"""Tests for difycult.core.e2e_runner and `difycult eval` commands."""
 import json
 import os
 import tempfile
@@ -77,8 +77,12 @@ class TestE2ERunner(unittest.TestCase):
             with open(os.path.join(wf_dir, "e2e", "testcases.json"), "w", encoding="utf-8") as f:
                 json.dump(suite, f)
 
-            # Built-in runner (no e2e/run_e2e.py)
-            res = self.runner.invoke(app, ["e2e", "-C", wf_dir, "--dry-run", "--case", "N-01"])
+            # Built-in runner (no e2e/run_e2e.py) via `eval validate` and `eval run --dry-run`
+            res_val = self.runner.invoke(app, ["eval", "validate", "-C", wf_dir, "--case", "N-01"])
+            self.assertEqual(res_val.exit_code, 0, res_val.output)
+            self.assertIn("1/1 passed", res_val.stdout)
+
+            res = self.runner.invoke(app, ["eval", "run", "-C", wf_dir, "--dry-run", "--case", "N-01"])
             self.assertEqual(res.exit_code, 0, res.output)
             self.assertIn("1/1 passed", res.stdout)
 
@@ -90,10 +94,58 @@ class TestE2ERunner(unittest.TestCase):
                     "with open('custom_ran.json', 'w') as fp:\n"
                     "    json.dump(sys.argv[1:], fp)\n"
                 )
-            res_custom = self.runner.invoke(app, ["e2e", "-C", wf_dir, "--case", "N-02"])
+            res_custom = self.runner.invoke(app, ["eval", "run", "-C", wf_dir, "--case", "N-02"])
             self.assertEqual(res_custom.exit_code, 0, res_custom.output)
             with open(marker, encoding="utf-8") as f:
                 self.assertEqual(json.load(f), ["--case", "N-02"])
+
+    def test_eval_compare_fixes_and_regressions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base_path = os.path.join(tmp, "base.json")
+            cand_fix_path = os.path.join(tmp, "cand_fix.json")
+            cand_reg_path = os.path.join(tmp, "cand_reg.json")
+
+            base = {
+                "workflow": "demo",
+                "executed_at": "2026-01-01T00:00:00",
+                "results": [
+                    {"case_id": "N-01", "passed": True, "elapsed_time": 1.2},
+                    {"case_id": "N-02", "passed": False, "elapsed_time": 2.0, "failures": ["mismatch"]},
+                ],
+            }
+            cand_fix = {
+                "workflow": "demo",
+                "executed_at": "2026-01-02T00:00:00",
+                "results": [
+                    {"case_id": "N-01", "passed": True, "elapsed_time": 1.0},
+                    {"case_id": "N-02", "passed": True, "elapsed_time": 1.5},
+                    {"case_id": "N-03", "passed": True, "elapsed_time": 0.5},
+                ],
+            }
+            cand_reg = {
+                "workflow": "demo",
+                "executed_at": "2026-01-03T00:00:00",
+                "results": [
+                    {"case_id": "N-01", "passed": False, "elapsed_time": 1.4, "failures": ["broken"]},
+                    {"case_id": "N-02", "passed": False, "elapsed_time": 2.0, "failures": ["mismatch"]},
+                ],
+            }
+
+            for p, data in ((base_path, base), (cand_fix_path, cand_fix), (cand_reg_path, cand_reg)):
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+
+            res_fix = self.runner.invoke(app, ["eval", "compare", base_path, cand_fix_path, "--json"])
+            self.assertEqual(res_fix.exit_code, 0, res_fix.output)
+            summary = json.loads(res_fix.stdout)
+            self.assertEqual(summary["fixes"], ["N-02"])
+            self.assertEqual(summary["regressions"], [])
+            self.assertEqual(summary["added"], ["N-03"])
+            self.assertEqual(summary["pass_rate_delta"], 50.0)
+
+            res_reg = self.runner.invoke(app, ["eval", "compare", base_path, cand_reg_path])
+            self.assertEqual(res_reg.exit_code, 1, res_reg.output)
+            self.assertIn("Regressed: N-01", res_reg.stdout)
 
 
 if __name__ == "__main__":

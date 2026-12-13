@@ -1,0 +1,271 @@
+"""`difycult info` command — report CLI version, workflow metadata, env readiness, and skills."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+from pathlib import Path
+from typing import Annotated, Any, Optional
+
+import typer
+import yaml
+
+import difycult as _pkg
+from difycult import __version__
+from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
+from difycult._skills_check import discover_installed_skills, find_parent_workspace_skills
+from difycult.core.config import get_workflow_dir, get_workflow_name, resolve_dist_dir
+from difycult.test.runner import inspect_code_nodes
+
+_ENV_STATUS_KEYS = (
+    "DIFY_BASE_URL",
+    "DIFY_WORKFLOW_API_KEY",
+    "DIFY_CONSOLE_API_URL",
+    "DIFY_CONSOLE_TOKEN",
+    "DIFY_APP_ID",
+)
+
+
+def _read_dotenv_keys(env_path: Path) -> dict[str, str]:
+    """Read key=value pairs from a .env file without mutating os.environ or exposing values."""
+    values: dict[str, str] = {}
+    if not env_path.is_file():
+        return values
+    try:
+        with env_path.open(encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                values[k.strip()] = v.strip().strip("'").strip('"')
+    except OSError:
+        pass
+    return values
+
+
+def _compute_env_readiness(wf_dir: Path) -> dict[str, Any]:
+    """Compute boolean readiness flags for Dify API keys (never returning secret values)."""
+    cwd_env = _read_dotenv_keys(Path.cwd().resolve() / ".env")
+    wf_env = _read_dotenv_keys(wf_dir.resolve() / ".env")
+    merged: dict[str, str] = {}
+    merged.update(cwd_env)
+    merged.update(wf_env)
+    for key in _ENV_STATUS_KEYS:
+        if key in os.environ:
+            merged[key] = os.environ[key]
+
+    keys_present = {key: bool(merged.get(key, "").strip()) for key in _ENV_STATUS_KEYS}
+    return {
+        "env_file_exists": (wf_dir / ".env").is_file(),
+        "workflow_api_ready": keys_present["DIFY_BASE_URL"] and keys_present["DIFY_WORKFLOW_API_KEY"],
+        "console_api_ready": (
+            keys_present["DIFY_CONSOLE_API_URL"]
+            and keys_present["DIFY_CONSOLE_TOKEN"]
+            and keys_present["DIFY_APP_ID"]
+        ),
+        "keys": keys_present,
+    }
+
+
+def _find_template_path(wf_dir: Path) -> Optional[Path]:
+    for name in ("template.yml", "workflow.t.yml"):
+        candidate = wf_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def collect_info(
+    workflow_dir: Optional[str] = None,
+    dist_dir: Optional[str] = None,
+    *,
+    home: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Collect CLI, workflow project, env readiness, and installed skills metadata."""
+    resolved_wf = Path(get_workflow_dir(workflow_dir)).resolve()
+    resolved_dist = Path(resolve_dist_dir(dist_dir, workflow_dir=str(resolved_wf))).resolve()
+    wf_name = get_workflow_name(str(resolved_wf))
+
+    installed_skills = discover_installed_skills(cwd=resolved_wf, home=home)
+    parent_skills_dir = (
+        None
+        if installed_skills
+        else find_parent_workspace_skills(resolved_wf, home=home)
+    )
+
+    payload: dict[str, Any] = {
+        "cli_version": __version__,
+        "cli_install_path": str(Path(_pkg.__file__).resolve().parent),
+        "os": platform.platform(),
+        "python_version": platform.python_version(),
+        "workflow_dir": str(resolved_wf),
+        "dist_dir": str(resolved_dist),
+        "workflow_name": wf_name,
+        "has_project": False,
+        "installed_skills": installed_skills,
+        "parent_workspace_skills": str(parent_skills_dir) if parent_skills_dir else None,
+    }
+
+    template_path = _find_template_path(resolved_wf)
+    if template_path is None:
+        return payload
+
+    payload["has_project"] = True
+    payload["template_path"] = str(template_path)
+    payload["authoring_mode"] = "generated" if (resolved_wf / "make_template.py").is_file() else "studio"
+    payload["has_spec"] = (resolved_wf / ".difycult-spec.md").is_file()
+    payload["has_custom_e2e_runner"] = (resolved_wf / "e2e" / "run_e2e.py").is_file()
+    payload["env_readiness"] = _compute_env_readiness(resolved_wf)
+
+    testcases_path = resolved_wf / "e2e" / "testcases.json"
+    if testcases_path.is_file():
+        try:
+            tc_doc = json.loads(testcases_path.read_text(encoding="utf-8"))
+            cases = tc_doc.get("cases") if isinstance(tc_doc, dict) else None
+            payload["has_testcases"] = True
+            payload["testcase_count"] = len(cases) if isinstance(cases, list) else 0
+        except Exception:
+            payload["has_testcases"] = True
+            payload["testcase_count"] = None
+    else:
+        payload["has_testcases"] = False
+        payload["testcase_count"] = 0
+
+    try:
+        doc = yaml.safe_load(template_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        doc = {}
+
+    if isinstance(doc, dict):
+        app_block = doc.get("app") if isinstance(doc.get("app"), dict) else {}
+        wf_block = doc.get("workflow") if isinstance(doc.get("workflow"), dict) else {}
+        graph_block = wf_block.get("graph") if isinstance(wf_block.get("graph"), dict) else {}
+        nodes = graph_block.get("nodes") if isinstance(graph_block.get("nodes"), list) else []
+
+        code_nodes = [
+            n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "code"
+        ]
+        start_inputs: list[str] = []
+        end_outputs: list[str] = []
+        for n in nodes:
+            if not isinstance(n, dict):
+                continue
+            data = n.get("data") if isinstance(n.get("data"), dict) else {}
+            ntype = data.get("type")
+            if ntype == "start":
+                for v in data.get("variables") or []:
+                    if isinstance(v, dict) and v.get("variable"):
+                        start_inputs.append(str(v["variable"]))
+            elif ntype == "end":
+                for o in data.get("outputs") or []:
+                    if isinstance(o, dict) and o.get("variable"):
+                        end_outputs.append(str(o["variable"]))
+
+        env_names = [
+            str(ev["name"])
+            for ev in (wf_block.get("environment_variables") or [])
+            if isinstance(ev, dict) and ev.get("name")
+        ]
+
+        payload.update(
+            {
+                "app_name": app_block.get("name"),
+                "app_mode": app_block.get("mode"),
+                "dsl_version": doc.get("version"),
+                "node_count": len(nodes),
+                "code_node_count": len(code_nodes),
+                "start_inputs": start_inputs,
+                "end_outputs": end_outputs,
+                "environment_variables": env_names,
+            }
+        )
+
+    try:
+        inspected = inspect_code_nodes(str(resolved_wf))
+        payload["unit_tests"] = {
+            "tested": sum(1 for n in inspected if n["status"] == "tested"),
+            "stub": sum(1 for n in inspected if n["status"] == "stub"),
+            "missing": sum(1 for n in inspected if n["status"] == "missing"),
+        }
+    except Exception:
+        payload["unit_tests"] = {"tested": 0, "stub": 0, "missing": 0}
+
+    return payload
+
+
+def _print_info_human(info: dict[str, Any]) -> None:
+    typer.echo(f"difycult            v{info['cli_version']}")
+    typer.echo(f"CLI path:           {info['cli_install_path']}")
+    typer.echo(f"OS / Python:        {info['os']} / Python {info['python_version']}")
+    typer.echo(f"Workflow directory: {info['workflow_dir']}")
+    typer.echo(f"Dist directory:     {info['dist_dir']}")
+
+    if not info.get("has_project"):
+        typer.echo("\nProject:            (no template.yml found in workflow directory)")
+        typer.echo("Hint:               Run 'difycult create <dir>' or 'difycult scaffold import <file>'")
+    else:
+        typer.echo("\nWorkflow:")
+        typer.echo(f"  App name / mode:  {info.get('app_name') or info['workflow_name']} ({info.get('app_mode') or 'unknown'})")
+        typer.echo(f"  DSL version:      {info.get('dsl_version') or 'unknown'}")
+        typer.echo(f"  Authoring mode:   {info.get('authoring_mode')}")
+        typer.echo(f"  Nodes / Code:     {info.get('node_count', 0)} total, {info.get('code_node_count', 0)} code")
+        typer.echo(f"  Start inputs:     {', '.join(info.get('start_inputs') or []) or '(none)'}")
+        typer.echo(f"  End outputs:      {', '.join(info.get('end_outputs') or []) or '(none)'}")
+        typer.echo(f"  Env variables:    {', '.join(info.get('environment_variables') or []) or '(none)'}")
+        typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
+        tc_count = info.get("testcase_count")
+        tc_label = f"{tc_count} case(s)" if info.get("has_testcases") else "none"
+        typer.echo(f"  E2E testcases:    {tc_label}")
+        ut = info.get("unit_tests") or {}
+        typer.echo(
+            f"  Unit tests:       {ut.get('tested', 0)} tested, "
+            f"{ut.get('stub', 0)} stub, {ut.get('missing', 0)} missing"
+        )
+
+        env_ready = info.get("env_readiness") or {}
+        typer.echo("\nAPI Readiness (.env / shell):")
+        typer.echo(f"  Workflow API:     {'ready' if env_ready.get('workflow_api_ready') else 'not configured'}")
+        typer.echo(f"  Console API:      {'ready' if env_ready.get('console_api_ready') else 'not configured'}")
+
+    skills = info.get("installed_skills") or []
+    typer.echo("")
+    if not skills:
+        typer.echo("Installed skills:   none")
+        parent = info.get("parent_workspace_skills")
+        if parent:
+            typer.echo(f"  Workspace skills found in parent: {parent}")
+            typer.echo("  Run 'difycult setup --workspace --skills-only' here if needed.")
+    else:
+        by_scope: dict[str, list[dict[str, Any]]] = {}
+        for s in skills:
+            by_scope.setdefault(s.get("scope", "unknown"), []).append(s)
+        for scope, entries in sorted(by_scope.items()):
+            typer.echo(f"Installed skills ({scope}): {len(entries)}")
+            for s in entries:
+                ver = f"v{s['version']}" if s.get("version") else "unknown"
+                typer.echo(f"  - {s['name']} ({ver})")
+
+
+def register_info_command(app: typer.Typer) -> None:
+    """Register `info` command on the root Typer app."""
+
+    @app.command("info")
+    def cmd_info(
+        ctx: typer.Context,
+        as_json: Annotated[bool, typer.Option("--json", help="Output diagnostics as JSON.")] = False,
+        workflow_dir: WorkflowDirOpt = None,
+        dist_dir: DistDirOpt = None,
+    ) -> None:
+        """Show project configuration, paths, API readiness, installed skills, and CLI version."""
+        wf_dir, d_dir = resolve_dirs(ctx, workflow_dir, dist_dir)
+
+        def _run() -> int:
+            info = collect_info(workflow_dir=wf_dir, dist_dir=d_dir)
+            if as_json:
+                typer.echo(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                _print_info_human(info)
+            return 0
+
+        run_guarded(_run)

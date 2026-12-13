@@ -1,0 +1,69 @@
+---
+name: difycult-workflow
+description: >
+  Master lifecycle orchestrator for building, modifying, testing, evaluating,
+  and deploying Dify workflows as code with difycult. Use when starting a new
+  Dify workflow, resuming work from .difycult-spec.md, onboarding an exported
+  DSL/.ifpkg, or coordinating across scaffold, develop, eval, and deploy stages.
+metadata:
+  author: difycult
+  license: MIT
+  version: "0.1.0"
+  requires:
+    bins:
+      - difycult
+    install: "uv tool install git+https://github.com/ikudev/difycult.git"
+---
+
+# Build a Dify workflow with difycult
+
+Work through the stages in order. At the start of each stage, and again after context compaction, invoke the Skill tool for the skill in its row (or read `../<skill-name>/SKILL.md` directly if no Skill tool is available).
+
+| Stage | Skill | Done when |
+|---|---|---|
+| 1. Orient & detect | this one | `difycult info` shows whether a project exists, its authoring mode (`studio` vs `generated`), and API readiness |
+| 2. Design & spec | this one (`references/design.md` for non-trivial workflows) | User approved `.difycult-spec.md` (new workflows or major graph/capability changes) |
+| 3. Scaffold / Import | `difycult-scaffold` | `difycult info` shows the workflow, `difycult check --no-inject-env` passes, and `.env` is configured |
+| 4. Develop | `difycult-develop` | `difycult lint --strict` and `difycult build` succeed |
+| 5. Unit test | `difycult-test` | `difycult test status` shows zero `stub`/`missing` nodes and `difycult check --strict` passes |
+| 6. Evaluate | `difycult-eval` | `difycult eval validate` passes and user-approved `difycult eval run` meets every assertion |
+| 7. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
+
+Resuming an existing session? Read `.difycult-spec.md` if present, then run `difycult info`.
+
+## 1. Orient & detect
+
+Run `difycult info` (or `difycult info --json`) in the target workflow directory (or pass `-C <dir>`):
+
+- **No project (`has_project: false`)**:
+  - If the user supplied an exported `.yml`/`.yaml`/`.ifpkg` or asked to pull from Dify, hand off to `difycult-scaffold`.
+  - If building a new workflow from scratch, finish Stage 2 (Design & spec) before scaffolding.
+- **Existing project (`has_project: true`)**:
+  - Note `authoring_mode`: `generated` (`make_template.py` exists — never run `unpack`) vs `studio` (edit `template.yml` directly or re-sync via `difycult sync`).
+  - For localized code or DSL changes, skip Stage 2–3 and go straight to `difycult-develop` (update `.difycult-spec.md` if present).
+  - For new capabilities, branches, or external tools/nodes, confirm design changes first.
+
+## 2. Design & spec (for new or major changes)
+
+For non-trivial workflows (multiple branches, external HTTP/tool calls, file inputs, LLM structured outputs), read `references/design.md` and interview the user in rounds:
+
+1. Ask settled-prerequisite questions numbered with your recommended default, then wait for answers.
+2. Cover:
+   - Workflow goal, Start inputs (types, required flags, file types), and End outputs.
+   - Authoring mode: **Studio-authored (`template.yml`)** (recommended when using Studio nodes/plugins/LLMs) vs **Generated (`make_template.py`)** (programmatic multi-node layouts via `difycult.core.template_builder`).
+   - External tools, LLM providers, or environment secrets needed (`[env, NAME]`).
+   - Success criteria for unit tests and E2E cases (`e2e/test_spec.md`).
+3. Write `.difycult-spec.md` in the workflow directory and ask the user to approve it before scaffolding or writing nodes.
+
+## 3. Code preservation & secret hygiene
+
+- **Code preservation**: Change only what is requested. Preserve unrelated node IDs, positions, comments, formatting, and `.env` values.
+- **Zero dependency in workflow dirs**: Code nodes (`nodes/*.py`) run in Dify's sandbox — never import `difycult`, sibling `nodes/`, `os.environ`, or network libraries inside `nodes/*.py`.
+- **Secret hygiene**: Never print, log, paste, or commit `.env` or `dist/*.yml` containing injected secrets. Keep `template.yml` environment variable `value` fields blank (`""`).
+- **Live operations gate**: Always ask the user before running `difycult eval run` (non-dry-run), `difycult sync pull`, `difycult sync download`, `difycult sync upload`, or `difycult deploy` (without `--dry-run`).
+
+## References
+
+| File | Read when |
+|---|---|
+| `references/design.md` | Designing a new workflow or major capability change: interview rounds and `.difycult-spec.md` template |

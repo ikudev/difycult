@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "difycult"
 version = "0.1.0"
-description = "CLI toolkit for developing, testing, linting, and syncing Dify workflows as code"
+description = "The Agent CLI for Dify workflows — scaffold, develop, test, lint, evaluate, and sync Dify workflows as code"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
