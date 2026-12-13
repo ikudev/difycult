@@ -1,10 +1,11 @@
 ---
 name: difycult-eval
 description: >
-  Design test specifications (e2e/test_spec.md), write and validate E2E test
-  cases (e2e/testcases.json), run evaluations against the live Dify Workflow
-  API (difycult eval run), compare run reports (difycult eval compare), debug
-  node executions, and compile test reports.
+  Design test specifications (e2e/test_spec.md), generate E2E test cases and
+  scrubbed input fixtures (difycult eval generate), validate offline (difycult
+  eval validate), run evaluations against the live Dify Workflow API (difycult
+  eval run), analyze failures and drive the fix loop (difycult eval analyze),
+  compare runs (difycult eval compare), and compile test reports.
 metadata:
   author: difycult
   license: MIT
@@ -17,32 +18,33 @@ metadata:
 
 # Evaluate a Dify workflow (`difycult eval`)
 
-E2E tests run the **published** version of the workflow via `POST /v1/workflows/run`. Each live run spends LLM and API quota, so validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
+E2E tests run the **published** version of the workflow via `POST /v1/workflows/run`. Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
 
 ## 1. Analyze workflow contract & design `e2e/test_spec.md`
 
 Inspect `template.yml` and `nodes/*.py` end-to-end:
 
-1. **Start inputs (`type: start`)**: variable names, types (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, `allowed_file_types`, and `sys.*` references.
+1. **Start inputs (`type: start`)**: variable names, types (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, `allowed_file_types`, `allowed_file_extensions`, and `sys.*` references.
 2. **End outputs (`type: end`)**: inspect every `end` node (including error branches) and trace each `value_selector`.
 3. **Branches & error paths**: inspect `if-else`, `question-classifier`, `error_strategy`, `iteration`/`loop`, and early returns in `nodes/*.py`.
 4. **Side effects & env vars**: identify HTTP Request / external tool calls so test data avoids mutating production systems.
 
-Write `e2e/test_spec.md` using `references/test-spec-template.md`, assigning 1-to-1 `case_id` prefixes:
-- `N-`: Normal / happy paths
-- `B-`: Boundary values
-- `E-`: Error & branch paths
-- `F-`: File inputs
+Write `e2e/test_spec.md` using `references/test-spec-template.md`, assigning 1-to-1 `case_id` prefixes (`N-` normal, `B-` boundary, `E-` error/branch, `F-` file). Present `e2e/test_spec.md`, required binary fixtures, and quota/side-effect risks to the user before generating large suites or calling the live API.
 
-Present `e2e/test_spec.md`, required binary fixtures, and quota/side-effect risks to the user before generating large suites or calling the live API.
+## 2. Generate `e2e/testcases.json`, create fixtures, & validate offline
 
-## 2. Generate `e2e/testcases.json` & validate offline
+Scaffold starter cases and `e2e/input/` fixtures directly from `template.yml`:
 
-Read `references/dataset-schema.md` and `references/testcases.example.json` for the JSON schema, `local_file` uploads from `e2e/input/`, `expect_nodes` / `expect_nodes_absent`, and matcher operators.
+```bash
+difycult eval generate -C <dir>           # starter N-01/B-01/E-01/F-01 + sample fixtures
+difycult eval generate -C <dir> --merge   # append missing generated cases to existing file
+```
+
+Then read `references/generate-fixtures.md`, `references/dataset-schema.md`, and `references/testcases.example.json` to refine semantic inputs, branch coverage (`expect_nodes` / `expect_nodes_absent`), scrubbed `e2e/input/` files, and output matchers:
 
 - **Deterministic outputs** (Code, Template, HTTP status): assert exact values, `in`, `type`, or strict bounds.
 - **Nondeterministic LLM outputs**: assert structure, `exists`, `type`, numeric/length bounds, and key phrases — never exact prose.
-- **Always list changed/added node titles in `expect_nodes`**: this proves the published app in Dify includes your latest changes.
+- **Always list changed/added node titles in `expect_nodes`**: proves the published app in Dify includes your latest changes.
 
 Validate locally (zero API calls, no key needed):
 
@@ -50,9 +52,11 @@ Validate locally (zero API calls, no key needed):
 difycult eval validate -C <dir>
 ```
 
-## 3. Run, debug, and compare
+## 3. Run, analyze, and fix
 
-Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` and `DIFY_WORKFLOW_API_KEY` in `.env`). Ask the user before running live E2E cases:
+Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` and `DIFY_WORKFLOW_API_KEY` in `.env`). If `Workflow API` is not configured, ask the user for those keys or invoke `difycult-deploy` (`manual-studio-handoff.md`) to walk them through manual Studio **Run** tests.
+
+Ask the user before running live E2E cases:
 
 ```bash
 difycult eval run -C <dir> --case N-01
@@ -61,12 +65,17 @@ difycult eval run -C <dir>               # full suite (ask first if large)
 
 Options forwarded to the runner: `--case <id>` (repeatable), `--timeout <s>` (default 600), `--testcases <path>`, `--user <id>`, `--dry-run`. Exit codes: `0` all passed, `1` failed case, `2` setup error.
 
-Results are written to `e2e/output/run_<timestamp>/report.json` and `<case_id>.json`:
+Analyze the latest (or specified) run automatically, cluster failures, and work the fix loop (`references/analyze-and-fix.md`):
 
-1. Read `failures` first, then inspect `node_executions` in `<case_id>.json` for the first non-succeeded or wrong-output node.
-2. Copy that node's `inputs` into a unit test fixture in `tests/` (`difycult-test`), fix, run `difycult test run -C <dir> --node <module>`, and rerun the single E2E case.
-3. If an `expect_nodes` entry "did not run", the published app is stale — hand off to `difycult-deploy` to upload and remind the user to **Publish** in Studio.
-4. Compare two runs for regressions or fixes:
+```bash
+difycult eval analyze -C <dir>           # cluster latest e2e/output/run_* failures
+difycult eval analyze -C <dir> --json    # machine-readable clusters + first_failing_node
+```
+
+1. Triage each cluster (`stale_published_app`, `node_error`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
+2. For Code/prompt/DSL fixes: add a unit regression test from `first_failing_node.inputs` (`difycult-test`), fix (`difycult-develop`), pass `difycult check --strict`, deploy & Publish (`difycult-deploy` — guiding the user manually if Console API is unconfigured), then rerun `--case`.
+3. If `stale_published_app` appears, do not debug local code — hand off to `difycult-deploy` to upload/import and **Publish** in Studio.
+4. Compare baseline vs candidate runs for regressions and fixes:
 
 ```bash
 difycult eval compare e2e/output/run_<a>/report.json e2e/output/run_<b>/report.json
@@ -74,12 +83,14 @@ difycult eval compare e2e/output/run_<a>/report.json e2e/output/run_<b>/report.j
 
 ## 4. Write `report.md`
 
-Compile `e2e/output/run_<timestamp>/report.md` from `difycult check` output, `report.json`, and `<case_id>.json` using `references/test-report-template.md`. Redact any tokens or sensitive values.
+Compile `e2e/output/run_<timestamp>/report.md` from `difycult check` output, `report.json`, `eval analyze --json`, and `<case_id>.json` using `references/test-report-template.md`. Redact any tokens or sensitive values.
 
 ## References
 
 | File | Read when |
 |---|---|
+| `references/generate-fixtures.md` | Generating `e2e/testcases.json` cases and scrubbed synthetic input data in `e2e/input/` |
+| `references/analyze-and-fix.md` | Triaging `difycult eval analyze` output, diagnosing failing nodes, and running the fix/rerun loop |
 | `references/dataset-schema.md` | Writing `e2e/testcases.json` cases, `local_file` inputs, `expect_nodes`, or output matchers |
 | `references/testcases.example.json` | Starting a new `e2e/testcases.json` |
 | `references/test-spec-template.md` | Authoring `e2e/test_spec.md` |

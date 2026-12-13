@@ -137,7 +137,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
         for group, subs in (
             ("scaffold", ("create", "import", "unpack")),
             ("test", ("run", "generate", "status")),
-            ("eval", ("run", "validate", "compare")),
+            ("eval", ("generate", "validate", "run", "analyze", "compare")),
             ("sync", ("pull", "download", "upload", "unpack")),
         ):
             sub_help = self.runner.invoke(app, [group, "--help"])

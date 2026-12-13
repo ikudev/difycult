@@ -244,7 +244,7 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
     load_workflow_env(workflow_dir)
 
     ap = argparse.ArgumentParser(
-        prog="difycult e2e",
+        prog="difycult eval run",
         description="Run E2E test cases against the Dify Workflow API.",
     )
     ap.add_argument("--case", action="append", help="case_id to run (repeatable); default all")

@@ -7,6 +7,7 @@
 ## 1. Problems Solved & Key Features
 
 While Dify's Web UI makes visual workflow authoring intuitive, maintaining workflows with complex Code nodes introduces several challenges:
+
 - **Browser editor limitations**: Reviewing and maintaining Python code inside small browser editors or monolithic YAML exports is error-prone.
 - **Lack of automated unit testing**: Validating Code node logic without local tests forces slow manual runs in Dify Studio.
 - **Variable & signature drift**: Mismatches between YAML `variables`/`outputs` and Python `def main(...)` parameters or return keys cause runtime failures.
@@ -14,14 +15,14 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 `difycult` brings a code-first, agent-ready workflow lifecycle to any directory:
 
-| Feature | Description |
-|---|---|
+| Feature                                 | Description                                                                                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Bundled `difycult-*` skills** | Five lifecycle skills (`workflow`, `scaffold`, `develop`, `eval`, `deploy`) bundled in the CLI wheel and installable via `difycult setup` or `npx skills`. |
-| **Code & DSL separation** | Extract Code node implementations into standalone `.py` files referenced via `@file:` in `template.yml`. |
-| **Static AST & lint checks** | `lint` and `build` verify YAML `variables`/`outputs`, node/edge references, env vars, and `def main(...)` signatures/return keys. |
-| **Local unit testing** | Test each Code node as a pure Python function (`def main(...) -> dict`) with zero runtime dependency on `difycult`. |
-| **E2E evaluation suite** | Validate (`eval validate`), execute (`eval run`), and diff (`eval compare`) `e2e/testcases.json` against the Dify Workflow API. |
-| **Bidirectional Studio sync** | Import/unpack `.yml`/`.yaml`/`.ifpkg` archives (`scaffold import` / `sync unpack`) and pull/upload/deploy via Console API (`sync` / `deploy`). |
+| **Code & DSL separation**         | Extract Code node implementations into standalone `.py` files referenced via `@file:` in `template.yml`.                                                           |
+| **Static AST & lint checks**      | `lint` and `build` verify YAML `variables`/`outputs`, node/edge references, env vars, and `def main(...)` signatures/return keys.                              |
+| **Local unit testing**            | Test each Code node as a pure Python function (`def main(...) -> dict`) with zero runtime dependency on `difycult`.                                                  |
+| **E2E evaluation suite**          | Validate (`eval validate`), execute (`eval run`), and diff (`eval compare`) `e2e/testcases.json` against the Dify Workflow API.                                  |
+| **Bidirectional Studio sync**     | Import/unpack `.yml`/`.yaml`/`.ifpkg` archives (`scaffold import` / `sync unpack`) and pull/upload/deploy via Console API (`sync` / `deploy`).             |
 
 ---
 
@@ -82,14 +83,14 @@ uv run difycult --help
 
 ## 3. Agent Skills
 
-| Skill | What your coding agent learns |
-|---|---|
+| Skill                 | What your coding agent learns                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `difycult-workflow` | Master lifecycle orchestrator: orient with `difycult info`, design `.difycult-spec.md`, coordinate stages, preserve code & secrets |
-| `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull from Console API, and re-sync after Studio edits |
-| `difycult-develop` | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
-| `difycult-test` | Audit Code node test coverage (`test status`), generate zero-dependency suites (`test generate`), and run `difycult test run` |
-| `difycult-eval` | Design `e2e/test_spec.md`, write `e2e/testcases.json`, validate offline, run E2E, compare reports, and write `report.md` |
-| `difycult-deploy` | Run preflight (`deploy --dry-run`), upload via Console API or guide Studio import, Publish gate, and post-deploy verification |
+| `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
+| `difycult-develop`  | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
+| `difycult-test`     | Audit Code node test coverage (`test status`), generate zero-dependency suites (`test generate`), and run `difycult test run` |
+| `difycult-eval`     | Design `e2e/test_spec.md`, generate cases/fixtures (`eval generate`), validate, run, analyze/fix failures (`eval analyze`), compare, and write `report.md` |
+| `difycult-deploy`   | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
 ---
 
@@ -133,29 +134,31 @@ Run commands with `difycult <command> [arguments] [options]`.
 
 ### Commands
 
-| Command | Category | Usage & Key Options | Description |
-|---|---|---|---|
-| **`setup`** | Setup | `difycult setup [--workspace] [--agent <name>] [--skills-only \| --cli-only] [--dev]` | Install CLI and bundled `difycult-*` skills to coding agents. |
-| **`update`** | Setup | `difycult update [--workspace] [-y]` | Reinstall/update `difycult-*` skills and upgrade CLI. |
-| **`info`** | Diagnostics | `difycult info [--json]` | Show project metadata, authoring mode, API readiness, installed skills, and CLI version. |
-| **`create`** | Scaffold | `difycult create [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]` | Initialize a blank `Start -> Code -> End` workflow (or scaffold from `.yml`/`.yaml`/`.ifpkg`). |
-| **`scaffold create`** | Scaffold | `difycult scaffold create [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]` | Alias for `difycult create`. |
-| **`scaffold import`** | Scaffold | `difycult scaffold import <file> [<dir>] [--include-tools]` | Import an exported Dify DSL or `.ifpkg` archive into a workflow directory. |
-| **`scaffold unpack`** | Scaffold | `difycult scaffold unpack [--file <path>] [--include-tools]` | Extract Code nodes from `.yml`/`.yaml`/`.ifpkg` into `template.yml`, `nodes/*.py`, and test stubs. |
-| **`test status`** | Test | `difycult test status [--json]` | Inspect Code nodes in `template.yml` and report unit test status (`tested`/`stub`/`missing`). |
-| **`test generate`** | Test | `difycult test generate [--node <name>] [--replace-stubs] [--force] [--dry-run]` | Generate zero-dependency `unittest` files from `template.yml` contracts. |
-| **`test run`** | Test | `difycult test run [--node <name>] [unittest args...]` | Run unit tests (`tests/`) for all or selected Code nodes. |
-| **`lint`** | Develop | `difycult lint [--strict]` | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets. |
-| **`build`** | Develop | `difycult build [--inject-env \| --no-inject-env] [--out <path>]` | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`. |
-| **`check`** | Develop | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]` | Run **`test` -> `lint` -> `build`** in sequence. |
-| **`eval validate`** | Evaluate | `difycult eval validate [--testcases <path>] [--case <id>]` | Validate `e2e/testcases.json` and local input files offline without calling Dify. |
-| **`eval run`** | Evaluate | `difycult eval run [--case <id>] [--dry-run] [--timeout <s>]` | Run E2E test cases against the Dify Workflow API and write results to `e2e/output/`. |
-| **`eval compare`** | Evaluate | `difycult eval compare <baseline.json> <candidate.json> [--json]` | Compare two `report.json` files for regressions, fixes, and pass-rate delta. |
-| **`sync pull`** | Sync | `difycult sync pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]` | Download DSL or `.ifpkg` from Dify Console API and unpack into the workflow directory. |
-| **`sync download`** | Sync | `difycult sync download [--app-id <id>] [--format yaml\|ifpkg] [--out <path>]` | Export workflow DSL or `.ifpkg` package from the Dify Console API. |
-| **`sync upload`** | Sync | `difycult sync upload [--file <path>] [--app-id <id>]` | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API. |
-| **`sync unpack`** | Sync | `difycult sync unpack [--file <path>] [--include-tools]` | Unpack an exported DSL or `.ifpkg` into the workflow directory. |
-| **`deploy`** | Deploy | `difycult deploy [--dry-run] [--no-inject-env] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` -> `lint` -> `build` -> `upload`** (or stop before upload with `--dry-run`). |
+| Command                       | Category    | Usage & Key Options                                                                             | Description                                                                                                  |
+| ----------------------------- | ----------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **`setup`**           | Setup       | `difycult setup [--workspace] [--agent <name>] [--skills-only \| --cli-only] [--dev]`          | Install CLI and bundled `difycult-*` skills to coding agents.                                              |
+| **`update`**          | Setup       | `difycult update [--workspace] [-y]`                                                          | Reinstall/update `difycult-*` skills and upgrade CLI.                                                      |
+| **`info`**            | Diagnostics | `difycult info [--json]`                                                                      | Show project metadata, authoring mode, API readiness, installed skills, and CLI version.                     |
+| **`create`**          | Scaffold    | `difycult create [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]`             | Initialize a blank `Start -> Code -> End` workflow (or scaffold from `.yml`/`.yaml`/`.ifpkg`).       |
+| **`scaffold create`** | Scaffold    | `difycult scaffold create [<dir>] [--from <file>] [--include-tools] [--dsl-version <ver>]`    | Alias for `difycult create`.                                                                               |
+| **`scaffold import`** | Scaffold    | `difycult scaffold import <file> [<dir>] [--include-tools]`                                   | Import an exported Dify DSL or `.ifpkg` archive into a workflow directory.                                 |
+| **`scaffold unpack`** | Scaffold    | `difycult scaffold unpack [--file <path>] [--include-tools]`                                  | Extract Code nodes from `.yml`/`.yaml`/`.ifpkg` into `template.yml`, `nodes/*.py`, and test stubs. |
+| **`test status`**     | Test        | `difycult test status [--json]`                                                               | Inspect Code nodes in `template.yml` and report unit test status (`tested`/`stub`/`missing`).        |
+| **`test generate`**   | Test        | `difycult test generate [--node <name>] [--replace-stubs] [--force] [--dry-run]`              | Generate zero-dependency `unittest` files from `template.yml` contracts.                                 |
+| **`test run`**        | Test        | `difycult test run [--node <name>] [unittest args...]`                                        | Run unit tests (`tests/`) for all or selected Code nodes.                                                  |
+| **`lint`**            | Develop     | `difycult lint [--strict]`                                                                    | Statically check `template.yml` and `nodes/*.py` references, signatures, return keys, and secrets.       |
+| **`build`**           | Develop     | `difycult build [--inject-env \| --no-inject-env] [--out <path>]`                              | Validate AST signatures and inline `nodes/*.py` into a compiled DSL `.yml`.                              |
+| **`check`**           | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                    | Run **`test` -> `lint` -> `build`** in sequence.                                                 |
+| **`eval generate`**   | Evaluate    | `difycult eval generate [--out <path>] [--merge] [--force] [--dry-run]`                       | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.                 |
+| **`eval validate`**   | Evaluate    | `difycult eval validate [--testcases <path>] [--case <id>]`                                   | Validate `e2e/testcases.json` and local input files offline without calling Dify.                          |
+| **`eval run`**        | Evaluate    | `difycult eval run [--case <id>] [--dry-run] [--timeout <s>]`                                 | Run E2E test cases against the Dify Workflow API and write results to `e2e/output/`.                       |
+| **`eval analyze`**    | Evaluate    | `difycult eval analyze [<report_or_run_dir>] [--json]`                                        | Analyze an E2E run report, cluster failures by root cause, and surface failing node details.               |
+| **`eval compare`**    | Evaluate    | `difycult eval compare <baseline.json> <candidate.json> [--json]`                             | Compare two `report.json` files for regressions, fixes, and pass-rate delta.                               |
+| **`sync pull`**       | Sync        | `difycult sync pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]`  | Download DSL or `.ifpkg` from Dify Console API and unpack into the workflow directory.                     |
+| **`sync download`**   | Sync        | `difycult sync download [--app-id <id>] [--format yaml\|ifpkg] [--out <path>]`                 | Export workflow DSL or `.ifpkg` package from the Dify Console API.                                         |
+| **`sync upload`**     | Sync        | `difycult sync upload [--file <path>] [--app-id <id>]`                                        | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API.                |
+| **`sync unpack`**     | Sync        | `difycult sync unpack [--file <path>] [--include-tools]`                                      | Unpack an exported DSL or `.ifpkg` into the workflow directory.                                            |
+| **`deploy`**          | Deploy      | `difycult deploy [--dry-run] [--no-inject-env] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` -> `lint` -> `build` -> `upload`** (or stop before upload with `--dry-run`).    |
 
 ---
 
@@ -192,11 +195,13 @@ difycult check --strict
 ### Scenario C: E2E Evaluation & Deployment
 
 ```bash
-# 1. Validate E2E test cases and local input files without calling Dify
+# 1. Generate starter E2E test cases & fixtures, then validate offline
+difycult eval generate
 difycult eval validate
 
-# 2. Run targeted E2E cases against the published Dify app
+# 2. Run targeted E2E cases against the published Dify app and analyze any failures
 difycult eval run --case N-01
+difycult eval analyze
 
 # 3. Compare two E2E runs
 difycult eval compare e2e/output/run_a/report.json e2e/output/run_b/report.json

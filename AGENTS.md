@@ -51,7 +51,9 @@ src/difycult/
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`
-    cmd_eval.py             `difycult eval` (`run`, `validate`, `compare`)
+    generator.py            Starter E2E case and fixture generator (`eval generate`)
+    analyzer.py             E2E failure clustering and root-cause triage (`eval analyze`)
+    cmd_eval.py             `difycult eval` (`generate`, `validate`, `run`, `analyze`, `compare`)
   sync/
     __init__.py
     download.py             Console API export

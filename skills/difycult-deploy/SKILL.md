@@ -2,8 +2,9 @@
 name: difycult-deploy
 description: >
   Run preflight checks, deploy a difycult workflow to Dify (Console API upload
-  or manual Studio import), remind the user to Publish, and verify the published
-  version with E2E. Run only when the user explicitly asks to deploy or release.
+  or guided manual Studio cooperation when Console API keys are absent), remind
+  the user to Publish, and verify the published version. Run when the user asks
+  to deploy, release, sync changes to Studio, or push a workflow.
 metadata:
   author: difycult
   license: MIT
@@ -29,13 +30,13 @@ difycult deploy -C <dir> --dry-run
 
 `difycult deploy --dry-run` runs `test` -> `lint` -> `build` (`dist/<name>.yml`) without calling the Console API. Stop on any failure.
 
-**Env injection:** `build` injects workflow `environment_variables` values from `.env` (keys starting with `DIFY_` are skipped) into `dist/<name>.yml`. If handing the file to someone else to import manually, build with `--no-inject-env` (`difycult build -C <dir> --no-inject-env`) so secrets stay out of the YAML.
+**Env injection:** `build` injects workflow `environment_variables` values from `.env` (keys starting with `DIFY_` are skipped) into `dist/<name>.yml`. If handing the file to someone else or importing into Studio manually where secrets are already configured, build with `--no-inject-env` (`difycult build -C <dir> --no-inject-env`) unless the user wants `.env` values included in the import file.
 
-## 2. Approval gate & ship route
+## 2. Check API readiness & choose route
 
-Present the preflight summary (commit hash, target app ID from `.env`, build output path, `Console API: ready | not configured`) and ask the user to confirm before uploading.
+Check `difycult info -C <dir>` (`Console API: ready | not configured` and `Workflow API: ready | not configured`):
 
-**Route A — Console API** (when `Console API: ready` and user confirms):
+**Route A — Console API** (only when `Console API: ready` and user confirms):
 
 ```bash
 difycult deploy -C <dir> --app-id <id>
@@ -49,30 +50,37 @@ Check the printed status:
 - `pending`: **nothing was applied** (usually a DSL version mismatch waiting for confirmation). Switch to Route B.
 - HTTP / connection error: the instance likely does not expose the Console API. Switch to Route B without retrying.
 
-**Route B — Manual Studio import** (when Console API is unconfigured/unavailable or `pending`):
+**Route B — Manual Studio Cooperation** (whenever Console API is **not configured**, unreachable, or `pending`):
 
-Tell the user:
-1. the exact path to `dist/<name>.yml`;
-2. to open the **existing** app in Dify Studio and use **Import DSL** over it (do not create a new app, which changes the app ID and API key).
-
-**Both routes:** Remind the user to click **Publish** in Dify Studio. The Workflow API and `difycult eval run` execute the published version, not the draft.
+Read `references/manual-studio-handoff.md` and cooperate step-by-step with the user:
+1. Tell the user clearly that Console API access is not configured/available, so you need their help to import and publish in Dify Studio.
+2. Give them the exact **absolute path** to the compiled DSL file (`dist/<name>.yml`) and whether secrets were injected or omitted (`--no-inject-env`).
+3. Give clear instructions to open the **existing** app in Dify Studio → **Import DSL** over it (not "Create from DSL"), confirm any DSL version prompt, verify Environment Variables if needed, and click **Publish**.
+4. **Stop and wait** for the user to confirm it is imported and published before running verification.
 
 ## 3. Post-deploy verification
 
-After the user confirms the app is published, hand off to `difycult-eval` and run targeted E2E cases covering the change (with `expect_nodes` naming added/modified nodes):
+After the user confirms the app is published:
 
-```bash
-difycult eval run -C <dir> --case <id>
-```
-
-If an expected node "did not run", the published version in Studio is still stale — return to the **Publish** reminder instead of debugging local code.
+- **If `Workflow API: ready`** (in `difycult info`): hand off to `difycult-eval` and run targeted E2E cases covering the change (with `expect_nodes` naming added/modified nodes):
+  ```bash
+  difycult eval run -C <dir> --case <id>
+  ```
+  If an expected node "did not run", the published version in Studio is still stale — return to the **Publish** reminder instead of debugging local code.
+- **If `Workflow API` is also not configured**: ask the user to run a quick test in Studio's **Run / Preview** panel using inputs from `e2e/testcases.json` and paste any run outputs or error trace back so you can analyze and fix if needed.
 
 ## 4. Report
 
 Report clearly:
 - workflow name and commit hash released;
-- route used (`Console API` or `Manual Studio import`) and upload status;
-- E2E verification results (`passed/total` + run directory);
+- route used (`Console API` or `Manual Studio cooperation`) and upload/import status;
+- E2E (or Studio Run) verification results (`passed/total` + run directory);
 - any skipped steps or warnings.
 
 Never print or paste the contents of `dist/<name>.yml`.
+
+## References
+
+| File | Read when |
+|---|---|
+| `references/manual-studio-handoff.md` | `Console API` is not configured or fails: step-by-step user instructions for Studio Import DSL, env variables, Publish, and manual verification |

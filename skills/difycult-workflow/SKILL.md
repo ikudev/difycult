@@ -62,6 +62,15 @@ For non-trivial workflows (multiple branches, external HTTP/tool calls, file inp
 - **Secret hygiene**: Never print, log, paste, or commit `.env` or `dist/*.yml` containing injected secrets. Keep `template.yml` environment variable `value` fields blank (`""`).
 - **Live operations gate**: Always ask the user before running `difycult eval run` (non-dry-run), `difycult sync pull`, `difycult sync download`, `difycult sync upload`, or `difycult deploy` (without `--dry-run`).
 
+## 4. Working without Console API (manual Studio cooperation)
+
+If `difycult info` shows `Console API: not configured` (no `DIFY_CONSOLE_TOKEN` / `DIFY_APP_ID`) or Console API calls fail:
+
+- Local development (`create`, `scaffold import`/`unpack`, `test`, `lint`, `build`, `check`, `eval generate`, `eval validate`, `eval analyze`, `eval compare`, `deploy --dry-run`) works **100% offline** with no Console API key.
+- Never stall or retry failing Console API calls. Instead, cooperate transparently with the user:
+  - For initial import or pulling Studio edits: invoke `difycult-scaffold` (`manual-studio-sync.md`) to ask the user to export `.yml`/`.ifpkg` from Studio.
+  - For releasing changes: build locally with `difycult deploy --dry-run` (or `difycult build --no-inject-env`), invoke `difycult-deploy` (`manual-studio-handoff.md`) to give the exact `dist/<name>.yml` path + **Import DSL → Publish** steps, wait for confirmation, and then run verification.
+
 ## References
 
 | File | Read when |

@@ -3,8 +3,9 @@ name: difycult-scaffold
 description: >
   Create a blank difycult workflow directory, import an exported Dify DSL
   (.yml/.yaml) or App Package (.ifpkg), pull from the Dify Console API, or
-  re-sync local files after Studio edits. Use when initializing a workflow,
-  importing a Studio export, or syncing Studio changes.
+  cooperate with the user to export/re-sync Studio changes manually when Console
+  API credentials are absent. Use when initializing a workflow, importing a
+  Studio export, or syncing Studio changes.
 metadata:
   author: difycult
   license: MIT
@@ -21,6 +22,8 @@ Goal: end with a clean workflow directory (`./` or `-C <dir>`) holding `template
 
 ## 1. Choose how to initialize
 
+Check `difycult info` if working in an existing directory (`Console API: ready | not configured`).
+
 **A. Blank workflow (`Start -> Main Code -> End`):**
 
 ```bash
@@ -29,7 +32,7 @@ difycult create my-wf               # or `difycult scaffold create .` in an exis
 
 **B. From an exported Studio file (`.yml`/`.yaml` DSL or `.ifpkg` App Package):**
 
-In Dify Studio, open the app menu and choose **Export DSL** or **Export App Package**. Then:
+If the user has not exported a file yet (and Console API is not configured), guide them through **Manual Studio Export** (`references/manual-studio-sync.md`), wait for the file path, then run:
 
 ```bash
 difycult scaffold import path/to/export.ifpkg my-wf
@@ -41,7 +44,7 @@ difycult scaffold unpack -C my-wf --file path/to/export.yml
 
 If a `.ifpkg` v2 archive bundles dependent Workflow Tools, pass `--include-tools` to unpack them under `tools/`.
 
-**C. From the Dify Console API (only with user confirmation):**
+**C. From the Dify Console API (only when `Console API: ready` and user confirms):**
 
 Requires `DIFY_CONSOLE_TOKEN` and `DIFY_APP_ID` (or `--app-id`) in `.env` or shell:
 
@@ -49,13 +52,13 @@ Requires `DIFY_CONSOLE_TOKEN` and `DIFY_APP_ID` (or `--app-id`) in `.env` or she
 difycult sync pull -C my-wf --app-id <app-id>
 ```
 
-If this fails with 401/403/404 or a connection error, the instance likely does not expose the Console API to scripts — switch to route B instead of retrying.
+If this fails with 401/403/404 or a connection error, switch to Route B (`references/manual-studio-sync.md`) instead of retrying.
 
 ## 2. Directory layout created
 
 - `template.yml` — workflow DSL with Code node bodies replaced by `@file:nodes/n<k>_<slug>.py` and environment variable `value` fields blanked.
 - `nodes/*.py` and `nodes/__init__.py` — standalone sandbox-ready Code nodes (no `difycult` import).
-- `tests/test_<module>.py` — `unittest` files (`unpack` generates minimal `callable(main)` stubs; replace them with real tests).
+- `tests/test_<module>.py` — `unittest` files (`unpack` generates minimal `callable(main)` stubs; upgrade with `difycult test generate --replace-stubs`).
 - `e2e/testcases.json`, `e2e/input/`, `e2e/output/`.
 - `dist/` and `.gitignore` (ignoring `.env`, `dist/*.yml`, `dist/*.yaml`, `dist/*.ifpkg`, and `e2e/output/`).
 - `.env.example` (plus `.env` copied from it if none existed).
@@ -70,7 +73,7 @@ If this fails with 401/403/404 or a connection error, the instance likely does n
 2. **Configure `.env`.** Ask the user for values (never invent keys or commit `.env`):
    - `DIFY_BASE_URL` (Service API base including `/v1`)
    - `DIFY_WORKFLOW_API_KEY` (`app-...` from API Access)
-   - `DIFY_CONSOLE_API_URL`, `DIFY_CONSOLE_TOKEN`, `DIFY_APP_ID` (if using Console API)
+   - `DIFY_CONSOLE_API_URL`, `DIFY_CONSOLE_TOKEN`, `DIFY_APP_ID` (optional — only if using Console API)
    - Workflow `environment_variables` required by nodes.
 3. **Verify baseline:**
 
@@ -86,7 +89,7 @@ Report any lint errors in a freshly imported Studio app to the user before editi
 4. **Hand off:**
    - To generate or expand unit tests for unpacked Code nodes: invoke `difycult-test`.
    - To edit nodes or DSL: invoke `difycult-develop`.
-   - To design and validate E2E cases: invoke `difycult-eval`.
+   - To generate/validate/run E2E cases: invoke `difycult-eval`.
 
 ## 4. Re-sync after Studio edits
 
@@ -96,9 +99,15 @@ Check `difycult info -C <dir>` first:
 - **Studio-authored workflows (`authoring_mode: studio`):**
   `unpack` overwrites `template.yml` and `nodes/*.py` with the Studio export.
   1. Ensure `git status` is clean (ask whether local changes should win; commit or stash first).
-  2. Run `difycult sync unpack -C <dir> --file <export>` (or `difycult sync pull -C <dir>` with user approval).
+  2. If `Console API: ready`, run `difycult sync pull -C <dir>` with user approval; otherwise ask the user to export the latest `.yml` / `.ifpkg` from Studio (`references/manual-studio-sync.md`) and run `difycult sync unpack -C <dir> --file <export>`.
   3. Inspect `git diff`:
      - Rename any new `n<k>_*.py` files and upgrade stub tests via `difycult test generate --replace-stubs` (`difycult-test`).
      - Remove orphan `nodes/` and `tests/` files for deleted nodes.
      - Restore custom comments in `.env.example` if needed and add any new variable names to `.env`.
   4. Run `difycult check -C <dir>` and commit (`sync workflow from Studio`).
+
+## References
+
+| File | Read when |
+|---|---|
+| `references/manual-studio-sync.md` | Console API is unconfigured or fails: guiding the user to export `.yml`/`.ifpkg` from Dify Studio and collaborate on `.env` setup |

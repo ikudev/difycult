@@ -27,8 +27,10 @@ app = typer.Typer(
         "  difycult test generate          Generate zero-dependency unit tests for Code nodes\n"
         "  difycult test run               Run unit tests for Code nodes\n"
         "  difycult check                  Run unit tests, lint, and compile dist/<name>.yml\n"
+        "  difycult eval generate          Generate starter E2E test cases and fixtures\n"
         "  difycult eval validate          Validate e2e/testcases.json offline\n"
         "  difycult eval run --case N-01   Run E2E tests against Dify Workflow API\n"
+        "  difycult eval analyze           Cluster E2E failures and inspect failing nodes\n"
         "  difycult deploy                 Run checks and upload DSL via Console API"
     ),
     no_args_is_help=True,
