@@ -42,6 +42,23 @@ def main(raw: str, api_key: str) -> dict:
 - **No network calls.** Put an HTTP Request node before or after the Code node, and parse its `body` here.
 - **Output size limits.** Self-hosted Dify caps output sizes (`CODE_MAX_STRING_LENGTH`, `CODE_MAX_DEPTH`, `CODE_MAX_OBJECT_ARRAY_LENGTH`, `CODE_MAX_STRING_ARRAY_LENGTH`, `CODE_MAX_NUMBER_ARRAY_LENGTH`), and the array defaults are small (tens of items). For large lists, return a JSON string, or ask the user what their instance allows.
 
+## No prompt generation in Code nodes
+
+Code nodes must prepare **data parameters only** — never build, format, or assemble LLM prompts as a Code node output to pass into an LLM node (`difycult lint` rejects this):
+
+```python
+# ❌ Forbidden: assembling LLM prompts in Python Code nodes
+def main(query: str) -> dict:
+    return {"system_prompt": "You are a helper...", "user_prompt": f"Analyze: {query}"}
+
+# ✅ Correct: return data parameters only; put all prompt text in prompts/<slug>.prompt
+def main(query: str) -> dict:
+    cleaned = " ".join((query or "").split())
+    return {"clean_query": cleaned, "word_count": len(cleaned.split())}
+```
+
+LLM nodes must own 100% of prompt wording, roles, few-shot examples, and conditionals inside `prompts/<slug>.prompt`, accepting only upstream data parameters via `dify.inputs` (`{{clean_query}}`, `{{word_count}}`).
+
 ## Defensive input handling
 
 Upstream values are often not what their type suggests:

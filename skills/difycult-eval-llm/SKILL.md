@@ -30,6 +30,8 @@ difycult eval llm generate -C <dir> --node <slug>      # target one LLM node (sl
 
 `eval llm generate` reads the node's `.prompt` frontmatter (`input.schema`, `input.default`) to scaffold typed starter inputs (`string`, `integer`, `number`, `boolean`, `array`, `object`). Starter cases are only a skeleton — read `references/generate-eval-data.md` to build a realistic suite covering normal, boundary, empty/noisy, adversarial/injection, and schema-stress cases with deterministic evaluators and clear `LLMJudge` rubrics.
 
+> If an LLM node's `.prompt` merely forwards a `{{prompt}}` or `{{system_prompt}}` string assembled by an upstream Code node, refactor the actual prompt wording into `prompts/<slug>.prompt` (`difycult-prompt`) first so `eval llm` evaluates real prompt instructions and only takes data parameters as inputs.
+
 ## 2. Validate offline & run evaluations (`difycult eval llm run`)
 
 Always validate Dotprompt parsing, Handlebars rendering, and required input coverage offline first (zero API calls):

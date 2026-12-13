@@ -46,6 +46,7 @@ Every Code node (`nodes/<module>.py`) referenced via `code: "@file:nodes/<module
 2. Every `return {...}` path — **especially early error returns** — must include every key declared in YAML `outputs`.
 3. Self-contained stdlib only: no imports from sibling `nodes/`, `difycult`, `os.environ`, file I/O, threads, or network calls.
 4. Pair every Code node with real `unittest` cases in `tests/test_<module>.py` (`difycult test generate` + `difycult-test` skill) calling `main(**...)` with keyword arguments and asserting `set(out) == DECLARED` on error paths.
+5. **No prompt generation in Code nodes:** Never build or return LLM prompt strings (`system_prompt`, `user_prompt`, instructions, etc.) as Code node outputs. Return clean data parameters only (e.g. `clean_text`, `item_count`), and write all prompt wording in `prompts/<slug>.prompt` (`difycult-prompt`). `difycult lint` rejects Code-generated prompts passed to LLM nodes.
 
 Read `references/code-node.md` for sandbox rules, defensive parsing patterns, and test examples. Read `references/dsl-anatomy.md` for node IDs, edge handles, selectors, and editing recipes.
 

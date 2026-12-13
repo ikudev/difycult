@@ -2,6 +2,8 @@
 
 ## 1. Derive contracts before writing a single instruction
 
+> **Rule:** Never build prompts in a Code node (`nodes/*.py`) and pass them into an LLM node. Keep all prompt wording and Handlebars conditionals (`{{#if ...}}`, `{{#each ...}}`) inside `prompts/<slug>.prompt`, accepting only clean data parameters from upstream nodes.
+
 Gather four inputs from `template.yml`, `nodes/*.py`, and `.difycult-spec.md` before drafting:
 
 1. **Upstream sources (`dify.inputs` & `input.schema`)**: Every upstream output (`1001.query`, `n1_parse.clean_text`, `sys.user_id`, `context`) and environment variable (`{{@env.LOCALE}}`). Choose accurate Picoschema types (`string`, `number`, `integer`, `boolean`, `string[]`, `object`) and mark optional values with `?` + `input.default`.

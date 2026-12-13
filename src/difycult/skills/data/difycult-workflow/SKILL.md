@@ -61,6 +61,7 @@ For non-trivial workflows (multiple branches, external HTTP/tool calls, file inp
 
 - **Code preservation**: Change only what is requested. Preserve unrelated node IDs, positions, comments, formatting, and `.env` values.
 - **Zero dependency in workflow dirs**: Code nodes (`nodes/*.py`) run in Dify's sandbox — never import `difycult`, sibling `nodes/`, `os.environ`, or network libraries inside `nodes/*.py`.
+- **Prompt ownership**: Code nodes prepare deterministic data parameters only — never generate, concatenate, or format LLM prompts inside `nodes/*.py` to pass into LLM nodes. Write all prompts in LLM nodes (`prompts/<slug>.prompt`) accepting only structured data parameters from upstream nodes.
 - **Secret hygiene**: Never print, log, paste, or commit `.env` or `dist/*.yml` containing injected secrets. Keep `template.yml` environment variable `value` fields blank (`""`).
 - **Live operations gate**: Always ask the user before running `difycult eval workflow run` (non-dry-run), `difycult eval llm run` (non-dry-run), `difycult sync pull`, `difycult sync download`, `difycult sync upload`, or `difycult deploy` (without `--dry-run`).
 

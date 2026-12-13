@@ -495,6 +495,200 @@ Summarize ({{max_words}} words max): {{query}}
         self.assertNotIn("generate", r_llm.stdout)
         self.assertNotIn("compare", r_llm.stdout)
 
+    def test_lint_forbids_code_node_prompt_generation_and_allows_data_params(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = os.path.join(tmp, "code_to_llm_wf")
+            os.makedirs(os.path.join(wf_dir, "nodes"))
+            os.makedirs(os.path.join(wf_dir, "prompts"))
+
+            def _write_wf(
+                *,
+                code_outputs: list[str],
+                prompt_text: str,
+                inline_pt: object = None,
+            ) -> None:
+                args_sig = "raw: str"
+                ret_dict = ", ".join(f'"{k}": ""' for k in code_outputs)
+                with open(os.path.join(wf_dir, "nodes", "n1_prep.py"), "w", encoding="utf-8") as cf:
+                    cf.write(f"def main({args_sig}) -> dict:\n    return {{{ret_dict}}}\n")
+
+                if inline_pt is None:
+                    with open(os.path.join(wf_dir, "prompts", "l1_answer.prompt"), "w", encoding="utf-8") as pf:
+                        pf.write(prompt_text)
+                    pt_val: object = "@file:prompts/l1_answer.prompt"
+                else:
+                    pt_val = inline_pt
+
+                dsl = {
+                    "app": {"mode": "workflow", "name": "code_to_llm_wf"},
+                    "kind": "app",
+                    "version": "0.1.5",
+                    "workflow": {
+                        "environment_variables": [],
+                        "graph": {
+                            "nodes": [
+                                {
+                                    "id": "1001",
+                                    "type": "custom",
+                                    "data": {
+                                        "type": "start",
+                                        "title": "Start",
+                                        "variables": [{"variable": "raw", "type": "text-input", "required": True}],
+                                    },
+                                },
+                                {
+                                    "id": "1002",
+                                    "type": "custom",
+                                    "data": {
+                                        "type": "code",
+                                        "title": "Prepare Data",
+                                        "code": "@file:nodes/n1_prep.py",
+                                        "code_language": "python3",
+                                        "variables": [{"variable": "raw", "value_selector": ["1001", "raw"], "value_type": "string"}],
+                                        "outputs": {k: {"type": "string", "children": None} for k in code_outputs},
+                                    },
+                                },
+                                {
+                                    "id": "1003",
+                                    "type": "custom",
+                                    "data": {
+                                        "type": "llm",
+                                        "title": "Answer LLM",
+                                        "model": {"provider": "openai", "name": "gpt-4o-mini", "mode": "chat", "completion_params": {}},
+                                        "prompt_template": pt_val,
+                                        "variables": [],
+                                    },
+                                },
+                                {
+                                    "id": "1004",
+                                    "type": "custom",
+                                    "data": {
+                                        "type": "end",
+                                        "title": "End",
+                                        "outputs": [{"variable": "result", "value_selector": ["1003", "text"]}],
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {"id": "e1", "source": "1001", "sourceHandle": "source", "target": "1002", "targetHandle": "target"},
+                                {"id": "e2", "source": "1002", "sourceHandle": "source", "target": "1003", "targetHandle": "target"},
+                                {"id": "e3", "source": "1003", "sourceHandle": "source", "target": "1004", "targetHandle": "target"},
+                            ],
+                        },
+                    },
+                }
+                with open(os.path.join(wf_dir, "template.yml"), "w", encoding="utf-8") as tf:
+                    yaml.safe_dump(dsl, tf, sort_keys=False)
+
+            # 0) Legitimate data parameters passed from Code node -> strict lint passes with 0 errors/warnings
+            _write_wf(
+                code_outputs=["clean_text", "item_count"],
+                prompt_text="""---
+model: openai/gpt-4o-mini
+input:
+  schema:
+    clean_text: string
+    item_count: string
+dify.mode: chat
+dify.provider: openai
+dify.inputs:
+  clean_text: 1002.clean_text
+  item_count: 1002.item_count
+---
+{{role "system"}}
+You summarize cleaned input items concisely.
+
+{{role "user"}}
+Items ({{item_count}}): {{clean_text}}
+""",
+            )
+            r_ok = self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"])
+            self.assertEqual(r_ok.exit_code, 0, r_ok.output)
+
+            # 1) Violation: Code node outputs `user_prompt` wired into LLM `.prompt`
+            _write_wf(
+                code_outputs=["user_prompt"],
+                prompt_text="""---
+model: openai/gpt-4o-mini
+input:
+  schema:
+    user_prompt: string
+dify.mode: chat
+dify.provider: openai
+dify.inputs:
+  user_prompt: 1002.user_prompt
+---
+{{role "system"}}
+Helpful assistant.
+
+{{role "user"}}
+Request: {{user_prompt}}
+""",
+            )
+            r_v1 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r_v1.exit_code, 0)
+            self.assertIn("generating prompts in Code nodes is forbidden", r_v1.output)
+
+            # 2) Violation: Code node generates the entire `system` message (non-prompt variable name)
+            _write_wf(
+                code_outputs=["sys_instructions", "payload"],
+                prompt_text="""---
+model: openai/gpt-4o-mini
+input:
+  schema:
+    sys_instructions: string
+    payload: string
+dify.mode: chat
+dify.provider: openai
+dify.inputs:
+  sys_instructions: 1002.sys_instructions
+  payload: 1002.payload
+---
+{{role "system"}}
+{{sys_instructions}}
+
+{{role "user"}}
+Analyze: {{payload}}
+""",
+            )
+            r_v2 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r_v2.exit_code, 0)
+            self.assertIn("system message is wholly generated by Code node", r_v2.output)
+
+            # 3) Violation: Instructionless pass-through LLM `.prompt` from a Code node
+            _write_wf(
+                code_outputs=["assembled"],
+                prompt_text="""---
+model: openai/gpt-4o-mini
+input:
+  schema:
+    assembled: string
+dify.mode: chat
+dify.provider: openai
+dify.inputs:
+  assembled: 1002.assembled
+---
+{{role "user"}}
+{{assembled}}
+""",
+            )
+            r_v3 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r_v3.exit_code, 0)
+            self.assertIn("has no static prompt instructions", r_v3.output)
+
+            # 4) Violation: Inline LLM prompt referencing a Code node's `prompt_text` output
+            _write_wf(
+                code_outputs=["prompt_text"],
+                prompt_text="",
+                inline_pt=[
+                    {"id": "sys-1", "role": "system", "text": "Follow instructions."},
+                    {"id": "usr-1", "role": "user", "text": "Run: {{#1002.prompt_text#}}"},
+                ],
+            )
+            r_v4 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r_v4.exit_code, 0)
+            self.assertIn("generating prompts in Code nodes is forbidden", r_v4.output)
+
 
 if __name__ == "__main__":
     unittest.main()

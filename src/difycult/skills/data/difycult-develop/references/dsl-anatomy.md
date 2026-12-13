@@ -61,6 +61,7 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - `env.X` references not in `environment_variables`;
 - missing `@file` target (`nodes/*.py` or `prompts/<slug>.prompt`);
 - invalid Dotprompt frontmatter/Handlebars, raw `{{#...#}}` in `.prompt` body, or unmapped `dify.inputs` / `{{@env.NAME}}` references in `prompts/*.prompt`;
+- Code nodes generating/passing prompt outputs (`prompt`, `system_prompt`, `user_prompt`, etc.), generating entire `system` messages, or acting as instructionless pass-throughs into LLM nodes;
 - `main()` arguments that differ from YAML `variables`;
 - `return {...}` dict literals missing declared `outputs`;
 - environment variable values committed in `template.yml`.

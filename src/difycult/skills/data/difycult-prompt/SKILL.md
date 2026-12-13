@@ -34,6 +34,8 @@ difycult llm extract -C <dir> --node <id_or_slug>
 
 ## 2. Generate a new `.prompt` file from scratch
 
+> **Prompt ownership rule:** All prompt instructions, system/user/model roles, few-shot examples, and conditional formatting belong inside `prompts/<slug>.prompt`. Never generate or assemble prompt text as a Code node output passed into an LLM node — LLM nodes may only accept structured data parameters (`dify.inputs`) and environment variables (`{{@env.NAME}}`). If an imported workflow builds prompts in a Code node, move the prompt template into `prompts/<slug>.prompt` (using Handlebars `{{#if ...}}` if needed) and reduce the Code node to returning clean data parameters.
+
 When authoring a new LLM node in `template.yml` or `make_template.py` (or rewriting a bare draft prompt):
 
 1. Inspect `.difycult-spec.md` (if present), upstream node output types (`start`, `code`, `http-request`), and downstream node expectations (`code` inputs, `end` outputs, `if-else` conditions).
