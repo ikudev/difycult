@@ -113,7 +113,7 @@ def _classify_llm_case(rec: Dict[str, Any]) -> Dict[str, Any]:
         "evaluator_name": ev_name,
         "reason": reason,
         "recommended_action": action,
-        "handoff_skill": "difycult-llm",
+        "handoff_skill": "difycult-eval-llm",
     }
 
 

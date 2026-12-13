@@ -455,8 +455,9 @@ Summarize ({{max_words}} words max): {{query}}
             r_analyze = self.runner.invoke(app, ["eval", "llm", "analyze", rep_base["report_path"], "--json"])
             self.assertEqual(r_analyze.exit_code, 1, r_analyze.output)
             analysis = json.loads(r_analyze.stdout)
-            cats = {c["category"] for c in analysis["clusters"]}
+            cats = {c["category"]: c for c in analysis["clusters"]}
             self.assertIn("schema_validation_error", cats)
+            self.assertEqual(cats["schema_validation_error"]["handoff_skill"], "difycult-eval-llm")
 
             def mock_task_fixed(node_info):
                 def _call(inputs):

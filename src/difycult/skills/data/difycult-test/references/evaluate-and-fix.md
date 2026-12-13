@@ -40,4 +40,4 @@ difycult test evaluate -C <dir> --strict
 difycult check -C <dir> --strict
 ```
 
-Both `test evaluate --strict` and `check --strict` must pass with `Verdict: PASS` and `0` errors before moving to `difycult-eval` or `difycult-deploy`.
+Both `test evaluate --strict` and `check --strict` must pass with `Verdict: PASS` and `0` errors before moving to `difycult-eval-workflow` or `difycult-deploy`.

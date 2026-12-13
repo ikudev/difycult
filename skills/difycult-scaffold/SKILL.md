@@ -89,9 +89,10 @@ difycult build -C <dir> --no-inject-env --out /tmp/check.yml
 Report any lint errors in a freshly imported Studio app to the user before editing — they are real bugs already present in Studio (such as error paths omitting declared outputs).
 4. **Hand off:**
    - To generate or expand unit tests for unpacked Code nodes: invoke `difycult-test`.
-   - To evaluate or tune extracted LLM prompts: invoke `difycult-llm`.
+   - To author or extract Dotprompt files (`prompts/*.prompt`): invoke `difycult-prompt`.
+   - To generate LLM evals and tune/fix prompts: invoke `difycult-eval-llm`.
    - To edit nodes or DSL: invoke `difycult-develop`.
-   - To generate/validate/run E2E cases: invoke `difycult-eval`.
+   - To generate/validate/run workflow E2E cases: invoke `difycult-eval-workflow`.
 
 ## 4. Re-sync after Studio edits
 

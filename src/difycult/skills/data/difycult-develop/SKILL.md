@@ -63,7 +63,7 @@ Or run the full local gate in one command:
 difycult check -C <dir> --strict
 ```
 
-Done when `difycult check` passes with 0 errors and all unit tests pass. Hand off to `difycult-test` to generate or expand Code node unit tests, `difycult-llm` to manage/evaluate LLM node prompts, `difycult-eval` for E2E verification, or `difycult-deploy` to ship.
+Done when `difycult check` passes with 0 errors and all unit tests pass. Hand off to `difycult-test` to generate or expand Code node unit tests, `difycult-prompt` to generate/edit `.prompt` files, `difycult-eval-llm` to evaluate/fix individual LLM nodes, `difycult-eval-workflow` for workflow E2E verification, or `difycult-deploy` to ship.
 
 ## References
 

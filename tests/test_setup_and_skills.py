@@ -25,8 +25,9 @@ from difycult.skills._bundle import SKILL_BUNDLE_DIR, get_bundled_skills_dir, li
 EXPECTED_SKILLS = [
     "difycult-deploy",
     "difycult-develop",
-    "difycult-eval",
-    "difycult-llm",
+    "difycult-eval-llm",
+    "difycult-eval-workflow",
+    "difycult-prompt",
     "difycult-scaffold",
     "difycult-test",
     "difycult-workflow",
@@ -141,6 +142,8 @@ class TestSetupAndSkills(unittest.TestCase):
             "dify-release",
             "dify-test-design",
             "dify-workflow-import",
+            "difycult-llm",
+            "difycult-eval",
         ):
             self.assertFalse((top_skills / legacy).exists())
 

@@ -1,5 +1,5 @@
 ---
-name: difycult-eval
+name: difycult-eval-workflow
 description: >
   Design test specifications (e2e/test_spec.md), generate workflow E2E test cases
   and scrubbed input fixtures (difycult eval workflow generate), validate offline

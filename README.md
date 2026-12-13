@@ -85,13 +85,14 @@ uv run difycult --help
 
 | Skill                 | What your coding agent learns                                                                                                          |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `difycult-workflow` | Master lifecycle orchestrator: orient with `difycult info`, design `.difycult-spec.md`, coordinate stages, preserve code & secrets |
-| `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
-| `difycult-develop`  | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
-| `difycult-test`     | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
-| `difycult-llm`      | Extract LLM prompts as Google Dotprompt files (`prompts/<slug>.prompt`) and generate, run, analyze, and fix `pydantic-evals` per LLM node |
-| `difycult-eval`     | Design `e2e/test_spec.md`, generate cases/fixtures (`eval generate`), validate, run, analyze/fix failures (`eval analyze`), compare, and write `report.md` |
-| `difycult-deploy`   | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
+| `difycult-workflow`      | Master lifecycle orchestrator: orient with `difycult info`, design `.difycult-spec.md`, coordinate stages, preserve code & secrets |
+| `difycult-scaffold`      | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
+| `difycult-develop`       | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
+| `difycult-test`          | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
+| `difycult-prompt`        | Generate, author, extract (`llm extract`), and refine Google Dotprompt files (`prompts/<slug>.prompt`) |
+| `difycult-eval-llm`      | Generate per-LLM-node `pydantic-evals` datasets (`eval llm generate`), run (`eval llm run`), analyze & fix failures, and compare runs |
+| `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`eval workflow generate`), validate, run, analyze & fix failures, and write `report.md` |
+| `difycult-deploy`        | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
 ---
 

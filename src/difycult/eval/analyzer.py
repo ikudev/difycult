@@ -38,15 +38,20 @@ def resolve_report_path(target: Optional[str] = None, workflow_dir: Optional[str
     return os.path.join(run_dirs[0], "report.json")
 
 
-def _recommended_action(category: str, key: str) -> tuple[str, str]:
+def _recommended_action(category: str, key: str, node_type: Optional[str] = None) -> tuple[str, str]:
     if category == "stale_published_app":
         return (
             "Published Dify app is stale (missing expected node). Build/upload via 'difycult deploy' or ask the user to Import DSL & Publish in Dify Studio.",
             "difycult-deploy",
         )
     if category == "node_error":
+        if node_type == "llm":
+            return (
+                f"Inspect LLM node '{key}' inputs/error in the trace, refine prompts/<slug>.prompt (difycult-prompt), and evaluate in isolation via 'difycult eval llm run' (difycult-eval-llm).",
+                "difycult-eval-llm",
+            )
         return (
-            f"Inspect node '{key}' inputs/error in the trace, add a unit regression test (difycult-test), and fix the node or prompt (difycult-develop).",
+            f"Inspect node '{key}' inputs/error in the trace, add a unit regression test (difycult-test), and fix the node or template (difycult-develop).",
             "difycult-test",
         )
     if category == "branch_mismatch":
@@ -61,7 +66,7 @@ def _recommended_action(category: str, key: str) -> tuple[str, str]:
         )
     return (
         "Check .env API credentials, Dify base URL, Start input schema, or runner exception details.",
-        "difycult-eval",
+        "difycult-eval-workflow",
     )
 
 
@@ -105,7 +110,8 @@ def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]
         category = "runner_or_api_error"
         key = (failures[0].split(":", 1)[0] if failures else "unknown_error")[:60]
 
-    action, skill = _recommended_action(category, key)
+    node_type = str(first_failing_node.get("node_type") or "").lower() if first_failing_node else None
+    action, skill = _recommended_action(category, key, node_type=node_type)
     return {
         "case_id": case_record.get("case_id"),
         "description": case_record.get("description", ""),

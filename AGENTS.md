@@ -81,8 +81,9 @@ src/difycult/
       difycult-scaffold/
       difycult-develop/
       difycult-test/
-      difycult-llm/
-      difycult-eval/
+      difycult-prompt/
+      difycult-eval-llm/
+      difycult-eval-workflow/
       difycult-deploy/
 skills/                     Top-level mirror of `src/difycult/skills/data/` for `npx skills` / npm
 tests/                      CLI & library unittest suite

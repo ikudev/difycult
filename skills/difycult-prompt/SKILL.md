@@ -1,0 +1,61 @@
+---
+name: difycult-prompt
+description: >
+  Generate, author, extract, and maintain Dify LLM node prompts as Google
+  Dotprompt files (prompts/<slug>.prompt with YAML frontmatter model/config,
+  Picoschema or JSON Schema input/output contracts, dify.* selector bindings,
+  and Handlebars role templates). Use when creating new LLM prompts from specs,
+  extracting inline prompts via `difycult llm extract`, updating system/user
+  instructions or structured outputs, or migrating legacy .md prompt files.
+metadata:
+  author: difycult
+  license: MIT
+  version: "0.1.0"
+  requires:
+    bins:
+      - difycult
+    install: "uv tool install git+https://github.com/ikudev/difycult.git"
+---
+
+# Author & extract Dify LLM Dotprompts (`difycult llm`)
+
+LLM node prompts follow Google's **Dotprompt** specification (`prompts/<slug>.prompt`) parsed with `dotpromptz` and linked via `prompt_template: "@file:prompts/<slug>.prompt"` in `template.yml`. Each `.prompt` file is the single source of truth for the node's `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable selectors, and Handlebars messages.
+
+## 1. Inspect or extract existing prompts (`difycult llm`)
+
+```bash
+difycult llm status -C <dir>              # prompt extraction status, schema, & eval readiness
+difycult llm status -C <dir> --json
+difycult llm extract -C <dir>             # extract inline or legacy .md prompts -> prompts/<slug>.prompt
+difycult llm extract -C <dir> --node <id_or_slug>
+```
+
+`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts to `prompts/<slug>.prompt` automatically. Run `difycult llm extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
+
+## 2. Generate a new `.prompt` file from scratch
+
+When authoring a new LLM node in `template.yml` or `make_template.py` (or rewriting a bare draft prompt):
+
+1. Inspect `.difycult-spec.md` (if present), upstream node output types (`start`, `code`, `http-request`), and downstream node expectations (`code` inputs, `end` outputs, `if-else` conditions).
+2. Read `references/generate-prompts.md` to pick the matching archetype (Structured JSON Extractor, Classifier, Grounded RAG Summarizer, Few-shot Formatter, or Completion prompt) and apply the prompt engineering checklist.
+3. Write `prompts/<slug>.prompt` following `references/dotprompt-spec.md`:
+   - Frontmatter: `model`, `config`, `input.schema` (Picoschema or JSON Schema), `output.format: json` + `output.schema` when downstream parses JSON, `dify.mode` (`chat` or `completion`), `dify.provider`, and `dify.inputs` (`alias: <node_id>.<var>`).
+   - Body: `{{role "system"}}` + `{{role "user"}}` (plus optional few-shot `{{role "model"}}`), clean `{{alias}}` placeholders, `{{@env.NAME}}` env vars, and Handlebars conditionals (`{{#if ...}}`). Never leave raw `{{#...#}}` tokens in a `.prompt` body.
+4. Wire into `template.yml` (`prompt_template: "@file:prompts/<slug>.prompt"`) or `make_template.py` (`g.llm(..., prompt_file="<slug>")`).
+
+## 3. Validate & compile (`lint` -> `build`)
+
+```bash
+difycult lint -C <dir> --strict           # validates YAML, Picoschema, Handlebars, dify.inputs, & @env
+difycult eval llm run -C <dir> --dry-run  # validates rendering offline (once eval dataset exists)
+difycult build -C <dir>                   # compiles frontmatter + rendered placeholders -> dist/<name>.yml
+```
+
+Once `lint --strict` passes, hand off to **`difycult-eval-llm`** to generate `llm_evals/eval_<slug>.yaml`, run isolated LLM node evaluations, and iterate empirically.
+
+## References
+
+| File | Read when |
+|---|---|
+| `references/generate-prompts.md` | Generating new `.prompt` files from specs/contracts: engineering checklist & production Dotprompt archetypes |
+| `references/dotprompt-spec.md` | Exact `.prompt` frontmatter reference, Picoschema syntax, `dify.inputs` mapping, compilation rules, & `make_template.py` |

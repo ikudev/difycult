@@ -62,7 +62,7 @@ Read `references/manual-studio-handoff.md` and cooperate step-by-step with the u
 
 After the user confirms the app is published:
 
-- **If `Workflow API: ready`** (in `difycult info`): hand off to `difycult-eval` and run targeted E2E cases covering the change (with `expect_nodes` naming added/modified nodes):
+- **If `Workflow API: ready`** (in `difycult info`): hand off to `difycult-eval-workflow` and run targeted E2E cases covering the change (with `expect_nodes` naming added/modified nodes):
   ```bash
   difycult eval workflow run -C <dir> --case <id>
   ```

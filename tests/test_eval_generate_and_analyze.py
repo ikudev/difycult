@@ -237,6 +237,8 @@ class TestEvalGenerateAndAnalyze(unittest.TestCase):
             self.assertIn("stale_published_app", categories)
             self.assertIn("node_error", categories)
             self.assertEqual(categories["node_error"]["key"], "Parse JSON")
+            self.assertEqual(categories["node_error"]["handoff_skill"], "difycult-test")
+            self.assertEqual(categories["stale_published_app"]["handoff_skill"], "difycult-deploy")
             self.assertIn("branch_mismatch", categories)
             self.assertIn("output_assertion_mismatch", categories)
 
