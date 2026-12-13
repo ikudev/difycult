@@ -64,7 +64,7 @@ After the user confirms the app is published:
 
 - **If `Workflow API: ready`** (in `difycult info`): hand off to `difycult-eval-workflow` and run targeted E2E cases covering the change (with `expect_nodes` naming added/modified nodes):
   ```bash
-  difycult eval workflow run -C <dir> --case <id>
+  difycult e2e run -C <dir> --case <id>
   ```
   If an expected node "did not run", the published version in Studio is still stale — return to the **Publish** reminder instead of debugging local code.
 - **If `Workflow API` is also not configured**: ask the user to run a quick test in Studio's **Run / Preview** panel using inputs from `e2e/testcases.json` and paste any run outputs or error trace back so you can analyze and fix if needed.

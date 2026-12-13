@@ -1,6 +1,6 @@
 """Built-in E2E runner: execute e2e/testcases.json against the live Dify Workflow API.
 
-Invoked by `difycult eval workflow run [args]` when the workflow does not provide a custom
+Invoked by `difycult e2e run [args]` when the workflow does not provide a custom
 `e2e/run_e2e.py`. Standard library only (plus difycult.core.config for .env loading).
 """
 import argparse
@@ -244,7 +244,7 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
     load_workflow_env(workflow_dir)
 
     ap = argparse.ArgumentParser(
-        prog="difycult eval workflow run",
+        prog="difycult e2e run",
         description="Run E2E test cases against the Dify Workflow API.",
     )
     ap.add_argument("--case", action="append", help="case_id to run (repeatable); default all")

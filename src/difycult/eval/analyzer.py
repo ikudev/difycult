@@ -33,7 +33,7 @@ def resolve_report_path(target: Optional[str] = None, workflow_dir: Optional[str
     ]
     if not run_dirs:
         raise FileNotFoundError(
-            f"No E2E run reports found under {output_dir}. Run 'difycult eval workflow run' first."
+            f"No E2E run reports found under {output_dir}. Run 'difycult e2e run' first."
         )
     return os.path.join(run_dirs[0], "report.json")
 
@@ -47,7 +47,7 @@ def _recommended_action(category: str, key: str, node_type: Optional[str] = None
     if category == "node_error":
         if node_type == "llm":
             return (
-                f"Inspect LLM node '{key}' inputs/error in the trace, refine prompts/<slug>.prompt (difycult-prompt), and evaluate in isolation via 'difycult eval llm run' (difycult-eval-llm).",
+                f"Inspect LLM node '{key}' inputs/error in the trace, refine prompts/<slug>.prompt (difycult-prompt), and evaluate in isolation via 'difycult eval run' (difycult-eval-llm).",
                 "difycult-eval-llm",
             )
         return (

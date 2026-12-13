@@ -2,7 +2,7 @@
 
 ## 1. Scaffold from the `.prompt` contract
 
-Run `difycult eval llm generate -C <dir>` (pass `--force` to regenerate an unedited starter file, `--dry-run` to preview). It inspects `prompts/<slug>.prompt` (`input.schema`, `input.default`, `dify.inputs`) and generates typed starter inputs in `llm_evals/eval_<slug>.yaml`:
+Run `difycult eval generate -C <dir>` (pass `--force` to regenerate an unedited starter file, `--dry-run` to preview). It inspects `prompts/<slug>.prompt` (`input.schema`, `input.default`, `dify.inputs`) and generates typed starter inputs in `llm_evals/eval_<slug>.yaml`:
 
 ```yaml
 name: eval_l1_summarize
@@ -50,7 +50,7 @@ Replace placeholder `"Sample <var>"` inputs with realistic synthetic inputs cove
 - `EqualsExpected`: checks exact match against `expected_output` on the `Case` (ideal for routers/classifiers!).
 - `MaxDuration: 5.0`: fails if latency exceeds threshold in seconds.
 - `LLMJudge`: `{rubric: "...", include_input: true, include_expected_output: false}` — keep rubrics binary, observable, and tied to concrete prompt requirements (never vague `"is good"`).
-- **Automatic `ValidJsonSchemaEvaluator`:** Whenever `prompts/<slug>.prompt` sets `output.format: json` + `output.schema` (Picoschema or JSON Schema) or `template.yml` enables `structured_output_enabled`, `difycult eval llm run` validates JSON parsing and full `jsonschema` conformance automatically on every case.
+- **Automatic `ValidJsonSchemaEvaluator`:** Whenever `prompts/<slug>.prompt` sets `output.format: json` + `output.schema` (Picoschema or JSON Schema) or `template.yml` enables `structured_output_enabled`, `difycult eval run` validates JSON parsing and full `jsonschema` conformance automatically on every case.
 
 ## 4. Provider installation & offline check
 
@@ -61,10 +61,10 @@ uv tool install "difycult[openai] @ git+https://github.com/ikudev/difycult.git"
 # or google / anthropic / all-llm
 ```
 
-Model resolution priority in `difycult eval llm run`:
+Model resolution priority in `difycult eval run`:
 1. `--model <provider>:<model>` CLI option (e.g. `openai:gpt-4o-mini`, `google-gla:gemini-2.5-flash`)
 2. `DIFYCULT_LLM_MODEL` environment variable (`DIFYCULT_JUDGE_MODEL` / `--judge-model` for `LLMJudge`)
 3. Dotprompt frontmatter `model:`
 4. `template.yml` `data.model`
 
-Put provider keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) in `.env` (gitignored), then run `difycult eval llm run -C <dir> --dry-run` before any live run to confirm every case resolves all `dify.inputs` and Handlebars blocks offline.
+Put provider keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`) in `.env` (gitignored), then run `difycult eval run -C <dir> --dry-run` before any live run to confirm every case resolves all `dify.inputs` and Handlebars blocks offline.

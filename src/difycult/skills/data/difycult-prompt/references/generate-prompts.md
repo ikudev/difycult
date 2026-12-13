@@ -8,7 +8,7 @@ Gather four inputs from `template.yml`, `nodes/*.py`, and `.difycult-spec.md` be
 
 1. **Upstream sources (`dify.inputs` & `input.schema`)**: Every upstream output (`1001.query`, `n1_parse.clean_text`, `sys.user_id`, `context`) and environment variable (`{{@env.LOCALE}}`). Choose accurate Picoschema types (`string`, `number`, `integer`, `boolean`, `string[]`, `object`) and mark optional values with `?` + `input.default`.
 2. **Downstream consumers (`output.format` & `output.schema`)**: Check whether the next node is a `code` node running `json.loads(...)`, an `if-else` checking exact enum strings, or an `end` node displaying Markdown.
-   - If downstream expects JSON, set `output.format: json` and define `output.schema` in frontmatter — `difycult build` compiles it directly into Dify `structured_output`, and `difycult eval llm run` validates every response with `jsonschema`.
+   - If downstream expects JSON, set `output.format: json` and define `output.schema` in frontmatter — `difycult build` compiles it directly into Dify `structured_output`, and `difycult eval run` validates every response with `jsonschema`.
 3. **Failure & empty-input contract**: Decide what the model must emit when an input is empty, noisy, out-of-scope, or unanswerable (`{"error": "missing_input", ...}` or explicit abstention) so downstream nodes never crash.
 4. **Model & `config` budget**: Match model tier to task complexity (`temperature: 0.0–0.2` for classification/extraction/JSON; `0.4–0.7` for drafting) and set explicit `max_tokens` / `maxOutputTokens`.
 

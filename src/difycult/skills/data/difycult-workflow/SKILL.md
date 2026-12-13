@@ -27,8 +27,8 @@ Work through the stages in order. At the start of each stage, and again after co
 | 4. Develop | `difycult-develop` | `difycult lint --strict` and `difycult build` succeed |
 | 5. Unit test Code nodes | `difycult-test` | `difycult test evaluate --strict` and `difycult check --strict` pass with `PASS` |
 | 6. Author & extract Dotprompts | `difycult-prompt` | Prompts extracted/generated (`prompts/<slug>.prompt`) and `difycult lint --strict` passes |
-| 7. Eval individual LLM nodes | `difycult-eval-llm` | `difycult eval llm run --dry-run` passes and `difycult eval llm run` meets node evals |
-| 8. Evaluate workflow E2E | `difycult-eval-workflow` | `difycult eval workflow validate` passes and user-approved `difycult eval workflow run` meets assertions |
+| 7. Eval individual LLM nodes | `difycult-eval-llm` | `difycult eval run --dry-run` passes and `difycult eval run` meets node evals |
+| 8. Evaluate workflow E2E | `difycult-eval-workflow` | `difycult e2e validate` passes and user-approved `difycult e2e run` meets assertions |
 | 9. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
 
 Resuming an existing session? Read `.difycult-spec.md` if present, then run `difycult info`.
@@ -63,13 +63,13 @@ For non-trivial workflows (multiple branches, external HTTP/tool calls, file inp
 - **Zero dependency in workflow dirs**: Code nodes (`nodes/*.py`) run in Dify's sandbox — never import `difycult`, sibling `nodes/`, `os.environ`, or network libraries inside `nodes/*.py`.
 - **Prompt ownership**: Code nodes prepare deterministic data parameters only — never generate, concatenate, or format LLM prompts inside `nodes/*.py` to pass into LLM nodes. Write all prompts in LLM nodes (`prompts/<slug>.prompt`) accepting only structured data parameters from upstream nodes.
 - **Secret hygiene**: Never print, log, paste, or commit `.env` or `dist/*.yml` containing injected secrets. Keep `template.yml` environment variable `value` fields blank (`""`).
-- **Live operations gate**: Always ask the user before running `difycult eval workflow run` (non-dry-run), `difycult eval llm run` (non-dry-run), `difycult sync pull`, `difycult sync download`, `difycult sync upload`, or `difycult deploy` (without `--dry-run`).
+- **Live operations gate**: Always ask the user before running `difycult e2e run` (non-dry-run), `difycult eval run` (non-dry-run), `difycult sync pull`, `difycult sync download`, `difycult sync upload`, or `difycult deploy` (without `--dry-run`).
 
 ## 4. Working without Console API (manual Studio cooperation)
 
 If `difycult info` shows `Console API: not configured` (no `DIFY_CONSOLE_TOKEN` / `DIFY_APP_ID`) or Console API calls fail:
 
-- Local development (`create`, `scaffold import`/`unpack`, `test`, `lint`, `build`, `check`, `eval llm`, `eval workflow generate`, `eval workflow validate`, `eval workflow analyze`, `eval workflow compare`, `deploy --dry-run`) works **100% offline** with no Console API key.
+- Local development (`create`, `scaffold import`/`unpack`, `test`, `lint`, `build`, `check`, `eval`, `e2e generate`, `e2e validate`, `e2e analyze`, `e2e compare`, `deploy --dry-run`) works **100% offline** with no Console API key.
 - Never stall or retry failing Console API calls. Instead, cooperate transparently with the user:
   - For initial import or pulling Studio edits: invoke `difycult-scaffold` (`manual-studio-sync.md`) to ask the user to export `.yml`/`.ifpkg` from Studio.
   - For releasing changes: build locally with `difycult deploy --dry-run` (or `difycult build --no-inject-env`), invoke `difycult-deploy` (`manual-studio-handoff.md`) to give the exact `dist/<name>.yml` path + **Import DSL → Publish** steps, wait for confirmation, and then run verification (`difycult-eval-workflow`).

@@ -49,7 +49,7 @@ When authoring a new LLM node in `template.yml` or `make_template.py` (or rewrit
 
 ```bash
 difycult lint -C <dir> --strict           # validates YAML, Picoschema, Handlebars, dify.inputs, & @env
-difycult eval llm run -C <dir> --dry-run  # validates rendering offline (once eval dataset exists)
+difycult eval run -C <dir> --dry-run  # validates rendering offline (once eval dataset exists)
 difycult build -C <dir>                   # compiles frontmatter + rendered placeholders -> dist/<name>.yml
 ```
 

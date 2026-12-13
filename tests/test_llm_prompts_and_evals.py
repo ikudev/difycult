@@ -392,8 +392,8 @@ Summarize ({{max_words}} words max): {{query}}
             self.assertEqual(st["nodes"][0]["input_vars"], ["query", "max_words", "verbose"])
             self.assertTrue(st["nodes"][0]["structured_output"])
 
-            # 2) eval llm generate uses typed schema + defaults
-            r_gen = self.runner.invoke(app, ["eval", "llm", "generate", "-C", wf_dir])
+            # 2) eval generate uses typed schema + defaults
+            r_gen = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir])
             self.assertEqual(r_gen.exit_code, 0, r_gen.output)
             eval_yaml = os.path.join(wf_dir, "llm_evals", "eval_l1_summarize_text.yaml")
             reloaded = Dataset[dict, str, dict].from_file(eval_yaml)
@@ -413,8 +413,8 @@ Summarize ({{max_words}} words max): {{query}}
             self.assertIn("Locale: ja", rendered_msgs[0]["text"])
             self.assertIn("(5 words max): abc", rendered_msgs[1]["text"])
 
-            # 3) dry-run renders dotprompt via dotpromptz offline (also verify root -C works across nested subgroups)
-            r_dry = self.runner.invoke(app, ["-C", wf_dir, "eval", "llm", "run", "--dry-run"])
+            # 3) dry-run renders dotprompt via dotpromptz offline (also verify root -C works cleanly)
+            r_dry = self.runner.invoke(app, ["-C", wf_dir, "eval", "run", "--dry-run"])
             self.assertEqual(r_dry.exit_code, 0, r_dry.output)
             self.assertIn("Dry run OK", r_dry.stdout)
 
@@ -452,7 +452,7 @@ Summarize ({{max_words}} words max): {{query}}
             with open(base_report_path, "w", encoding="utf-8") as f:
                 json.dump(rep_base, f)
 
-            r_analyze = self.runner.invoke(app, ["eval", "llm", "analyze", rep_base["report_path"], "--json"])
+            r_analyze = self.runner.invoke(app, ["eval", "analyze", rep_base["report_path"], "--json"])
             self.assertEqual(r_analyze.exit_code, 1, r_analyze.output)
             analysis = json.loads(r_analyze.stdout)
             cats = {c["category"]: c for c in analysis["clusters"]}
@@ -474,7 +474,7 @@ Summarize ({{max_words}} words max): {{query}}
                 json.dump(rep_cand, f)
 
             r_cmp = self.runner.invoke(
-                app, ["eval", "llm", "compare", base_report_path, cand_report_path, "--json"]
+                app, ["eval", "compare", base_report_path, cand_report_path, "--json"]
             )
             self.assertEqual(r_cmp.exit_code, 0, r_cmp.output)
             cmp_data = json.loads(r_cmp.stdout)
@@ -485,8 +485,14 @@ Summarize ({{max_words}} words max): {{query}}
     def test_eval_and_llm_cli_group_separation(self):
         r_eval = self.runner.invoke(app, ["eval", "--help"])
         self.assertEqual(r_eval.exit_code, 0, r_eval.output)
-        self.assertIn("llm", r_eval.stdout)
-        self.assertIn("workflow", r_eval.stdout)
+        for sub in ("generate", "run", "analyze", "compare"):
+            self.assertIn(sub, r_eval.stdout)
+        self.assertNotIn("validate", r_eval.stdout)
+
+        r_e2e = self.runner.invoke(app, ["e2e", "--help"])
+        self.assertEqual(r_e2e.exit_code, 0, r_e2e.output)
+        for sub in ("generate", "validate", "run", "analyze", "compare"):
+            self.assertIn(sub, r_e2e.stdout)
 
         r_llm = self.runner.invoke(app, ["llm", "--help"])
         self.assertEqual(r_llm.exit_code, 0, r_llm.output)

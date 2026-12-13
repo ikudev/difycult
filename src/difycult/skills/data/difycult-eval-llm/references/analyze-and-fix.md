@@ -1,10 +1,10 @@
 # Analyzing and fixing LLM node evaluations
 
-## 1. Run `difycult eval llm analyze`
+## 1. Run `difycult eval analyze`
 
 ```bash
-difycult eval llm analyze -C <dir>
-difycult eval llm analyze -C <dir> --json
+difycult eval analyze -C <dir>
+difycult eval analyze -C <dir> --json
 ```
 
 Inspect `llm_evals/output/run_<timestamp>/report.json` alongside `analyze --json`. Each failed case records:
@@ -17,7 +17,7 @@ Inspect `llm_evals/output/run_<timestamp>/report.json` alongside `analyze --json
 
 | Cluster category | What actually failed | Fix playbook |
 |---|---|---|
-| `prompt_render_error` | Missing `prompts/<slug>.prompt`, invalid YAML/Handlebars syntax, or a case missing a required key from `dify.inputs`/`input.schema` | Fix `.prompt` syntax/mapping or add the missing key (or `input.default`) in `llm_evals/eval_<slug>.yaml`; verify offline with `difycult lint -C <dir> --strict` and `difycult eval llm run -C <dir> --dry-run`. |
+| `prompt_render_error` | Missing `prompts/<slug>.prompt`, invalid YAML/Handlebars syntax, or a case missing a required key from `dify.inputs`/`input.schema` | Fix `.prompt` syntax/mapping or add the missing key (or `input.default`) in `llm_evals/eval_<slug>.yaml`; verify offline with `difycult lint -C <dir> --strict` and `difycult eval run -C <dir> --dry-run`. |
 | `model_api_error` | Missing provider extra (`openai`/`google`/`anthropic`), missing API key in `.env`, invalid `model:` string, or `LLMJudge` missing judge key | Install `difycult[all-llm]`, set provider API key in `.env`, fix `.prompt` `model:` prefix, or pass `--model` / `--judge-model`. Do **not** edit the prompt text for an API/auth failure. |
 | `schema_validation_error` | Response wasn't valid JSON (often wrapped in ` ```json ` or prose), missed a required key, violated an `enum`, or returned wrong type | 1) Strengthen `{{role "system"}}` (*"Output raw JSON only; no markdown fences"*). 2) Include explicit key list/types in system prompt. 3) Verify `output.schema` (make nullable fields `field?: type` in Picoschema when legitimate). 4) Lower `config.temperature` to `0.0–0.2` or raise `max_tokens` if output truncated mid-JSON. |
 | `deterministic_assertion_failed` | `Contains`, `EqualsExpected`, `MaxDuration`, etc. returned `False` | Inspect `output` in `report.json` vs expectation. Add explicit formatting rule, canonical enum labels, or concise-length cap in `prompts/<slug>.prompt`, or add a 1-shot `{{role "model"}}` example. |
@@ -35,15 +35,15 @@ Before editing `prompts/<slug>.prompt`:
 2. Verify syntax & graph wiring offline:
    ```bash
    difycult lint -C <dir> --strict
-   difycult eval llm run -C <dir> --dry-run
+   difycult eval run -C <dir> --dry-run
    ```
 3. Rerun only targeted failing case(s) first (minimize API cost):
    ```bash
-   difycult eval llm run -C <dir> --node <slug> --case <failing_case>
+   difycult eval run -C <dir> --node <slug> --case <failing_case>
    ```
 4. Once targeted cases pass, rerun the entire node suite and compare against the baseline run to confirm zero regressions:
    ```bash
-   difycult eval llm run -C <dir> --node <slug>
-   difycult eval llm compare llm_evals/output/run_<before>/report.json llm_evals/output/run_<after>/report.json
+   difycult eval run -C <dir> --node <slug>
+   difycult eval compare llm_evals/output/run_<before>/report.json llm_evals/output/run_<after>/report.json
    ```
 5. Run `difycult check -C <dir> --strict` to compile `.prompt` updates into `dist/<name>.yml`, then hand off to `difycult-deploy` + `difycult-eval-workflow` for full workflow verification.

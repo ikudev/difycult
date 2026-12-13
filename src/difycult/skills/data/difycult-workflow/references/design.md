@@ -49,5 +49,5 @@ Write `.difycult-spec.md` in the workflow directory root and ask the user to app
 
 ## Success Criteria
 - Unit tests (`difycult test run`): <key behaviors & error paths>
-- E2E (`difycult eval workflow run`): <core N-*, E-*, F-* cases>
+- E2E (`difycult e2e run`): <core N-*, E-*, F-* cases>
 ```

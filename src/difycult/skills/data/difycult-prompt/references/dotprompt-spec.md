@@ -29,8 +29,8 @@ data:
 |---|---|---|
 | `model` | `<provider>/<name>` (`openai/gpt-4o-mini`, `googleai/gemini-2.5-flash`, `anthropic/claude-sonnet-4-5`) | Updates `data.model.name` & `data.model.provider` |
 | `config` | Model params (`temperature`, `max_tokens`/`maxOutputTokens`, `top_p`/`topP`, `topK`, `stopSequences`) | Synced to `data.model.completion_params` |
-| `input.schema` | Expected input schema in **Picoschema** or JSON Schema | Used by `eval llm generate` & runtime validation |
-| `input.default` | Default values for optional input variables | Applied during `difycult eval llm run` & fallback rendering |
+| `input.schema` | Expected input schema in **Picoschema** or JSON Schema | Used by `eval generate` & runtime validation |
+| `input.default` | Default values for optional input variables | Applied during `difycult eval run` & fallback rendering |
 | `output.format` + `output.schema` | `json` or `text` + Picoschema or JSON Schema | Synced to `structured_output_enabled` & `structured_output.schema` |
 | `dify.mode` | `chat` (`{{role ...}}` list) or `completion` (single prompt dict) | Controls Dify `prompt_template` shape & `model.mode` |
 | `dify.provider` | Preserves original Dify plugin provider ID (e.g. `langgenius/openai/openai`) | Preserved unless provider prefix changes in `model:` |

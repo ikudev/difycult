@@ -79,12 +79,12 @@ def generate_llm_evals(
         abs_path = node_info["eval_path"]
         if os.path.isfile(abs_path) and not force:
             skipped.append(rel_path)
-            print(f"[eval llm generate] Skip {rel_path}: already exists (pass --force to overwrite)")
+            print(f"[eval generate] Skip {rel_path}: already exists (pass --force to overwrite)")
             continue
 
         if dry_run:
             would_write.append(rel_path)
-            print(f"[eval llm generate] Would create {rel_path} (dry-run)")
+            print(f"[eval generate] Would create {rel_path} (dry-run)")
             continue
 
         input_schema = node_info.get("input_schema") or {}
@@ -132,7 +132,7 @@ def generate_llm_evals(
         )
         dataset.to_file(abs_path, fmt="yaml", schema_path=None)
         created.append(rel_path)
-        print(f"[eval llm generate] Created {rel_path}")
+        print(f"[eval generate] Created {rel_path}")
 
     return {
         "created": created,

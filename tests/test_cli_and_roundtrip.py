@@ -127,9 +127,9 @@ class TestCliAndRoundtrip(unittest.TestCase):
 
         help_res = self.runner.invoke(app, ["--help"])
         self.assertEqual(help_res.exit_code, 0)
-        for cmd in ("setup", "update", "info", "create", "scaffold", "test", "llm", "lint", "build", "check", "eval", "sync", "deploy"):
+        for cmd in ("setup", "update", "info", "create", "scaffold", "test", "llm", "lint", "build", "check", "eval", "e2e", "sync", "deploy"):
             self.assertIn(cmd, help_res.stdout)
-        for removed in ("init", "e2e", "unpack", "download", "upload", "pull", "push"):
+        for removed in ("init", "unpack", "download", "upload", "pull", "push"):
             self.assertIsNone(re.search(rf"^\│\s+{removed}\b", help_res.stdout, re.MULTILINE))
             self.assertNotEqual(self.runner.invoke(app, [removed]).exit_code, 0)
         self.assertNotEqual(self.runner.invoke(app, ["import"]).exit_code, 0)
@@ -138,9 +138,8 @@ class TestCliAndRoundtrip(unittest.TestCase):
             (["scaffold"], ("create", "import", "unpack")),
             (["test"], ("run", "generate", "status", "evaluate")),
             (["llm"], ("status", "extract")),
-            (["eval"], ("llm", "workflow")),
-            (["eval", "llm"], ("generate", "run", "analyze", "compare")),
-            (["eval", "workflow"], ("generate", "validate", "run", "analyze", "compare")),
+            (["eval"], ("generate", "run", "analyze", "compare")),
+            (["e2e"], ("generate", "validate", "run", "analyze", "compare")),
             (["sync"], ("pull", "download", "upload", "unpack")),
         ):
             sub_help = self.runner.invoke(app, [*args, "--help"])

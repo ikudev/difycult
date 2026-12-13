@@ -8,9 +8,9 @@ from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt
 from difycult._skills_check import check_skills_version
 from difycult.deploy.cmd_deploy import register_deploy_command
 from difycult.dev.cmd_dev import register_dev_commands
-from difycult.eval.cmd_eval import eval_app
+from difycult.eval.cmd_eval import e2e_app
 from difycult.info.cmd_info import register_info_command
-from difycult.llm.cmd_llm import llm_app
+from difycult.llm.cmd_llm import eval_app, llm_app
 from difycult.scaffold.cmd_scaffold import register_scaffold_commands
 from difycult.setup.cmd_setup import register_setup_command
 from difycult.setup.cmd_update import register_update_command
@@ -29,13 +29,13 @@ app = typer.Typer(
         "  difycult test run               Run unit tests for Code nodes\n"
         "  difycult test evaluate          Evaluate unit test quality, sandbox rules, and failures\n"
         "  difycult llm extract            Extract LLM node prompts into prompts/<slug>.prompt\n"
-        "  difycult eval llm generate      Generate pydantic-evals datasets for LLM nodes\n"
-        "  difycult eval llm run --dry-run Validate LLM Dotprompts & inputs offline\n"
+        "  difycult eval generate          Generate pydantic-evals datasets for LLM nodes\n"
+        "  difycult eval run --dry-run     Validate LLM Dotprompts & inputs offline\n"
         "  difycult check                  Run unit tests, lint, and compile dist/<name>.yml\n"
-        "  difycult eval workflow generate Generate starter E2E test cases and fixtures\n"
-        "  difycult eval workflow validate Validate e2e/testcases.json offline\n"
-        "  difycult eval workflow run --case N-01  Run E2E tests against Dify Workflow API\n"
-        "  difycult eval workflow analyze  Cluster E2E failures and inspect failing nodes\n"
+        "  difycult e2e generate           Generate starter workflow E2E cases and fixtures\n"
+        "  difycult e2e validate           Validate e2e/testcases.json offline\n"
+        "  difycult e2e run --case N-01    Run workflow E2E tests against Dify Workflow API\n"
+        "  difycult e2e analyze            Cluster workflow E2E failures and inspect failing nodes\n"
         "  difycult deploy                 Run checks and upload DSL via Console API"
     ),
     no_args_is_help=True,
@@ -79,6 +79,7 @@ register_dev_commands(app)
 app.add_typer(test_app, name="test")
 app.add_typer(llm_app, name="llm")
 app.add_typer(eval_app, name="eval")
+app.add_typer(e2e_app, name="e2e")
 app.add_typer(sync_app, name="sync")
 register_deploy_command(app)
 

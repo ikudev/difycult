@@ -1,6 +1,6 @@
 # E2E dataset schema (`e2e/testcases.json`)
 
-`difycult eval workflow validate` and `difycult eval workflow run` use the built-in runner (`difycult.core.e2e_runner`) unless a custom `e2e/run_e2e.py` exists in the workflow directory.
+`difycult e2e validate` and `difycult e2e run` use the built-in runner (`difycult.core.e2e_runner`) unless a custom `e2e/run_e2e.py` exists in the workflow directory.
 
 ## Case structure
 

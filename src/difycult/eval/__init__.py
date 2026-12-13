@@ -1,1 +1,1 @@
-"""Workflow E2E evaluation commands (`eval workflow generate|validate|run|analyze|compare`)."""
+"""Workflow E2E evaluation commands (`e2e generate|validate|run|analyze|compare`)."""

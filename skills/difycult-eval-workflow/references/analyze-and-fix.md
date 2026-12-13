@@ -1,15 +1,15 @@
 # Analyzing workflow E2E failures and running the fix loop
 
-## 1. Run `difycult eval workflow analyze`
+## 1. Run `difycult e2e analyze`
 
-After any failed `difycult eval workflow run`, inspect clustered failures before editing anything:
+After any failed `difycult e2e run`, inspect clustered failures before editing anything:
 
 ```bash
-difycult eval workflow analyze -C <dir>
-difycult eval workflow analyze -C <dir> --json
+difycult e2e analyze -C <dir>
+difycult e2e analyze -C <dir> --json
 ```
 
-`eval workflow analyze` reads `report.json` and every `<case_id>.json` trace in the run directory, extracts `first_failing_node` (`title`, `node_id`, `node_type`, `status`, `error`, `inputs`, `outputs`), and clusters cases by root cause.
+`e2e analyze` reads `report.json` and every `<case_id>.json` trace in the run directory, extracts `first_failing_node` (`title`, `node_id`, `node_type`, `status`, `error`, `inputs`, `outputs`), and clusters cases by root cause.
 
 ## 2. Root-cause triage & cross-skill routing
 
@@ -27,18 +27,18 @@ difycult eval workflow analyze -C <dir> --json
 
 1. **Reproduce & lock down locally first:**
    - **Code / graph bug:** Add a unit regression test in `tests/test_<module>.py` (`difycult-test`) using the real failing `inputs` from `<case_id>.json`, fix `nodes/<module>.py` or `template.yml` (`difycult-develop`), and run `difycult check -C <dir> --strict`.
-   - **LLM node bug:** Add a regression case to `llm_evals/eval_<slug>.yaml` (`difycult-eval-llm`), refine `prompts/<slug>.prompt` (`difycult-prompt`), verify `difycult eval llm run` passes, then run `difycult check -C <dir> --strict`.
+   - **LLM node bug:** Add a regression case to `llm_evals/eval_<slug>.yaml` (`difycult-eval-llm`), refine `prompts/<slug>.prompt` (`difycult-prompt`), verify `difycult eval run` passes, then run `difycult check -C <dir> --strict`.
 2. **Ship updated DSL to Dify (`difycult-deploy`):**
    - If `Console API: ready`, deploy with user confirmation and remind the user to click **Publish**.
    - If Console API is **not configured**, follow `difycult-deploy`'s `manual-studio-handoff.md` to guide the user through manual **Import DSL** and **Publish** in Studio, and wait for confirmation.
 3. **Rerun targeted failing cases first:**
    ```bash
-   difycult eval workflow run -C <dir> --case <failing_id>
+   difycult e2e run -C <dir> --case <failing_id>
    ```
 4. **Confirm full-suite improvement with zero regressions:**
    ```bash
-   difycult eval workflow run -C <dir>
-   difycult eval workflow compare e2e/output/run_<before>/report.json e2e/output/run_<after>/report.json
+   difycult e2e run -C <dir>
+   difycult e2e compare e2e/output/run_<before>/report.json e2e/output/run_<after>/report.json
    ```
 
 ## 4. Flakiness & bar discipline

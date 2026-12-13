@@ -185,7 +185,7 @@ def run_llm_evals(
         if not os.path.isfile(eval_path):
             raise FileNotFoundError(
                 f"LLM eval dataset not found for '{node_info['title']}': {node_info['eval_rel_path']}. "
-                f"Run 'difycult eval llm generate --node {node_info['slug']}' first."
+                f"Run 'difycult eval generate --node {node_info['slug']}' first."
             )
 
         dataset = Dataset[dict[str, Any], str, dict[str, Any]].from_file(eval_path)
@@ -219,7 +219,7 @@ def run_llm_evals(
                     "failed": 0,
                 }
             )
-            print(f"[eval llm run] Dry run OK: {node_info['slug']} ({len(dataset.cases)} case(s))")
+            print(f"[eval run] Dry run OK: {node_info['slug']} ({len(dataset.cases)} case(s))")
             continue
 
         if task_factory is not None:
@@ -317,7 +317,7 @@ def run_llm_evals(
                 "failed": node_failed,
             }
         )
-        print(f"[eval llm run] {node_info['slug']}: {node_passed}/{node_passed + node_failed} passed")
+        print(f"[eval run] {node_info['slug']}: {node_passed}/{node_passed + node_failed} passed")
 
     total = len(all_case_records)
     passed_total = sum(1 for r in all_case_records if r["passed"])

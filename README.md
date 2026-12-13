@@ -90,8 +90,8 @@ uv run difycult --help
 | `difycult-develop`       | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
 | `difycult-test`          | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
 | `difycult-prompt`        | Generate, author, extract (`llm extract`), and refine Google Dotprompt files (`prompts/<slug>.prompt`) |
-| `difycult-eval-llm`      | Generate per-LLM-node `pydantic-evals` datasets (`eval llm generate`), run (`eval llm run`), analyze & fix failures, and compare runs |
-| `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`eval workflow generate`), validate, run, analyze & fix failures, and write `report.md` |
+| `difycult-eval-llm`      | Generate per-LLM-node `pydantic-evals` datasets (`eval generate`), run (`eval run`), analyze & fix failures, and compare runs |
+| `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`e2e generate`), validate, run, analyze & fix failures, and write `report.md` |
 | `difycult-deploy`        | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
 ---
@@ -156,18 +156,18 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`test evaluate`**   | Test        | `difycult test evaluate [--node <name>] [--strict] [--json]`                                  | Run unit tests, audit test quality & Dify sandbox rules, and cluster failures for fixing.                  |
 | **`llm status`**              | Prompt      | `difycult llm status [--json]`                                                                       | Inspect LLM nodes, Dotprompt extraction status, and `pydantic-evals` dataset readiness.              |
 | **`llm extract`**             | Prompt      | `difycult llm extract [--node <name>] [--dry-run]`                                                   | Extract inline LLM prompts into Google Dotprompt files (`prompts/<slug>.prompt`).                  |
-| **`eval llm generate`**       | Eval (LLM)  | `difycult eval llm generate [--node <name>] [--force] [--dry-run]`                                   | Generate starter `pydantic-evals` YAML datasets (`llm_evals/eval_<slug>.yaml`).                     |
-| **`eval llm run`**            | Eval (LLM)  | `difycult eval llm run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run]`                | Run `pydantic-evals` for individual LLM nodes (with `--dry-run` placeholder validation).             |
-| **`eval llm analyze`**        | Eval (LLM)  | `difycult eval llm analyze [<report_or_run_dir>] [--json]`                                           | Analyze an LLM eval run report and cluster failures for prompt fixing.                               |
-| **`eval llm compare`**        | Eval (LLM)  | `difycult eval llm compare <baseline.json> <candidate.json> [--json]`                                | Compare two LLM eval `report.json` files for regressions and fixes.                                  |
+| **`eval generate`**           | Eval (LLM)  | `difycult eval generate [--node <name>] [--force] [--dry-run]`                                       | Generate starter `pydantic-evals` YAML datasets (`llm_evals/eval_<slug>.yaml`).                     |
+| **`eval run`**                | Eval (LLM)  | `difycult eval run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run]`                    | Run `pydantic-evals` for individual LLM nodes (with `--dry-run` placeholder validation).             |
+| **`eval analyze`**            | Eval (LLM)  | `difycult eval analyze [<report_or_run_dir>] [--json]`                                               | Analyze an LLM eval run report and cluster failures for prompt fixing.                               |
+| **`eval compare`**            | Eval (LLM)  | `difycult eval compare <baseline.json> <candidate.json> [--json]`                                    | Compare two LLM eval `report.json` files for regressions and fixes.                                  |
 | **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, and `prompts/*.prompt` refs, signatures, & secrets.   |
 | **`build`**                   | Develop     | `difycult build [--inject-env \| --no-inject-env] [--out <path>]`                                    | Validate AST signatures/Dotprompts and inline them into a compiled DSL `.yml`.                       |
 | **`check`**                   | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                           | Run **`test` -> `lint` -> `build`** in sequence.                                                     |
-| **`eval workflow generate`**  | Eval (E2E)  | `difycult eval workflow generate [--out <path>] [--merge] [--force] [--dry-run]`                     | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.           |
-| **`eval workflow validate`**  | Eval (E2E)  | `difycult eval workflow validate [--testcases <path>] [--case <id>]`                                 | Validate `e2e/testcases.json` and local input files offline without calling Dify.                    |
-| **`eval workflow run`**       | Eval (E2E)  | `difycult eval workflow run [--case <id>] [--dry-run] [--timeout <s>]`                               | Run end-to-end workflow test cases against the Dify Workflow API and write to `e2e/output/`.         |
-| **`eval workflow analyze`**   | Eval (E2E)  | `difycult eval workflow analyze [<report_or_run_dir>] [--json]`                                      | Analyze a workflow E2E run report, cluster failures by root cause, and surface failing nodes.        |
-| **`eval workflow compare`**   | Eval (E2E)  | `difycult eval workflow compare <baseline.json> <candidate.json> [--json]`                           | Compare two workflow E2E `report.json` files for regressions, fixes, and pass-rate delta.            |
+| **`e2e generate`**            | E2E (WF)    | `difycult e2e generate [--out <path>] [--merge] [--force] [--dry-run]`                              | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.           |
+| **`e2e validate`**            | E2E (WF)    | `difycult e2e validate [--testcases <path>] [--case <id>]`                                          | Validate `e2e/testcases.json` and local input files offline without calling Dify.                    |
+| **`e2e run`**                 | E2E (WF)    | `difycult e2e run [--case <id>] [--dry-run] [--timeout <s>]`                                        | Run end-to-end workflow test cases against the Dify Workflow API and write to `e2e/output/`.         |
+| **`e2e analyze`**             | E2E (WF)    | `difycult e2e analyze [<report_or_run_dir>] [--json]`                                               | Analyze a workflow E2E run report, cluster failures by root cause, and surface failing nodes.        |
+| **`e2e compare`**             | E2E (WF)    | `difycult e2e compare <baseline.json> <candidate.json> [--json]`                                    | Compare two workflow E2E `report.json` files for regressions, fixes, and pass-rate delta.            |
 | **`sync pull`**       | Sync        | `difycult sync pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]`  | Download DSL or `.ifpkg` from Dify Console API and unpack into the workflow directory.                     |
 | **`sync download`**   | Sync        | `difycult sync download [--app-id <id>] [--format yaml\|ifpkg] [--out <path>]`                 | Export workflow DSL or `.ifpkg` package from the Dify Console API.                                         |
 | **`sync upload`**     | Sync        | `difycult sync upload [--file <path>] [--app-id <id>]`                                        | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API.                |
@@ -211,15 +211,15 @@ difycult check --strict
 
 ```bash
 # 1. Generate starter E2E test cases & fixtures, then validate offline
-difycult eval workflow generate
-difycult eval workflow validate
+difycult e2e generate
+difycult e2e validate
 
 # 2. Run targeted E2E cases against the published Dify app and analyze any failures
-difycult eval workflow run --case N-01
-difycult eval workflow analyze
+difycult e2e run --case N-01
+difycult e2e analyze
 
 # 3. Compare two E2E runs
-difycult eval workflow compare e2e/output/run_a/report.json e2e/output/run_b/report.json
+difycult e2e compare e2e/output/run_a/report.json e2e/output/run_b/report.json
 
 # 4. Run preflight locally, then deploy to Dify
 difycult deploy --dry-run
