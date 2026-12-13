@@ -1,4 +1,4 @@
-"""Inspect, extract, and render Dify LLM node prompts and placeholders."""
+"""Inspect, extract, and render Dify LLM node Dotprompt files and placeholders."""
 from __future__ import annotations
 
 import os
@@ -8,6 +8,13 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from difycult.core.config import BlockDumper, require_workflow_dir
+from difycult.llm.dotprompt import (
+    DotpromptError,
+    FrontmatterError,
+    dotprompt_model_to_dify,
+    parse_dotprompt_source,
+    render_dotprompt_messages,
+)
 from difycult.scaffold.unpack import _existing_prompt_map, _slugify, extract_prompts_in_dsl
 from difycult.test.runner import find_template_file
 
@@ -15,7 +22,7 @@ TEMPLATE_REF = re.compile(r"\{\{#([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)#\}\}")
 
 
 def _extract_placeholders(messages: List[Dict[str, Any]], context_cfg: Any) -> List[Dict[str, Any]]:
-    """Extract unique {{#root.var#}} placeholders from rendered messages + context selector."""
+    """Extract unique {{#root.var#}} placeholders from legacy/inline messages + context selector."""
     raw_refs: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -60,8 +67,55 @@ def _extract_placeholders(messages: List[Dict[str, Any]], context_cfg: Any) -> L
     return placeholders
 
 
+def _inspect_eval_dataset(wf_dir: str, slug: str) -> tuple[str, str, str, int]:
+    eval_rel = f"llm_evals/eval_{slug}.yaml"
+    eval_path = os.path.join(wf_dir, "llm_evals", f"eval_{slug}.yaml")
+    eval_case_count = 0
+    if not os.path.isfile(eval_path):
+        eval_status = "missing"
+    else:
+        try:
+            with open(eval_path, encoding="utf-8") as ef:
+                edoc = yaml.safe_load(ef) or {}
+            cases = edoc.get("cases") if isinstance(edoc, dict) else []
+            eval_case_count = len(cases) if isinstance(cases, list) else 0
+            eval_status = "ready" if eval_case_count > 0 else "empty"
+        except Exception:
+            eval_status = "invalid"
+    return eval_rel, eval_path, eval_status, eval_case_count
+
+
+def _dotprompt_input_vars(dp_info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    input_schema = dp_info.get("input_schema") or {}
+    props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
+    required = set(str(k) for k in (input_schema.get("required") or []))
+    dify_inputs = dp_info.get("dify_inputs") or {}
+
+    ordered_keys: list[str] = []
+    for k in list(props.keys()) + list(dify_inputs.keys()) + list(dp_info.get("template_vars") or []):
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+
+    out: List[Dict[str, Any]] = []
+    for alias in ordered_keys:
+        selector = dify_inputs.get(alias, alias)
+        root, var = selector.split(".", 1) if "." in selector else (selector, selector)
+        out.append(
+            {
+                "root": root,
+                "var": var,
+                "selector": selector,
+                "token": f"{{{{{alias}}}}}",
+                "alias": alias,
+                "is_env": False,
+                "required": (alias in required) if props else True,
+            }
+        )
+    return out
+
+
 def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Inspect all Dify LLM nodes in template.yml, their prompt files, and eval datasets."""
+    """Inspect all Dify LLM nodes in template.yml, their Dotprompt/prompt files, and eval datasets."""
     wf_dir = require_workflow_dir(workflow_dir)
     template_path = find_template_file(wf_dir)
     with open(template_path, encoding="utf-8") as f:
@@ -80,15 +134,98 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
         llm_idx += 1
         nid = str(node.get("id", ""))
         title = str(data.get("title") or f"llm_{llm_idx}")
-
         pt = data.get("prompt_template")
-        raw_messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+        dsl_model = data.get("model") if isinstance(data.get("model"), dict) else {}
+        structured_enabled = bool(data.get("structured_output_enabled"))
+        structured_schema = ((data.get("structured_output") or {}).get("schema")) if structured_enabled else None
 
+        if isinstance(pt, str) and pt.startswith("@file:"):
+            rel = pt[len("@file:"):].strip()
+            slug = os.path.splitext(os.path.basename(rel))[0] or f"l{llm_idx}_{_slugify(title, nid)}"
+            abs_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+
+            dp_info: Dict[str, Any] = {}
+            dp_error: Optional[str] = None
+            prompt_source = ""
+            missing_files: List[str] = []
+
+            if not os.path.isfile(abs_path):
+                prompt_status = "missing_file"
+                missing_files.append(rel)
+            else:
+                with open(abs_path, encoding="utf-8") as pf:
+                    prompt_source = pf.read()
+                try:
+                    dp_info = parse_dotprompt_source(prompt_source, source_name=rel)
+                    prompt_status = "extracted"
+                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                    prompt_status = "invalid"
+                    dp_error = str(exc)
+
+            eff_model = dict(dsl_model)
+            if dp_info:
+                eff_model = dotprompt_model_to_dify(
+                    dp_info.get("model"),
+                    eff_model,
+                    dify_provider=dp_info.get("dify_provider"),
+                    dify_mode=dp_info.get("dify_mode"),
+                    dp_config=dp_info.get("config"),
+                )
+                out_fmt = dp_info.get("output_format")
+                out_schema = dp_info.get("output_schema")
+                if isinstance(out_schema, dict) and out_fmt in (None, "json"):
+                    structured_enabled = True
+                    structured_schema = out_schema
+                elif out_fmt == "text":
+                    structured_enabled = False
+                    structured_schema = None
+
+            input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+            eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+
+            results.append(
+                {
+                    "node_id": nid,
+                    "title": title,
+                    "slug": slug,
+                    "prompt_format": "dotprompt",
+                    "prompt_status": prompt_status,
+                    "prompt_file": rel,
+                    "prompt_source": prompt_source,
+                    "dotprompt": dp_info,
+                    "dotprompt_error": dp_error,
+                    "dotprompt_model": dp_info.get("model"),
+                    "input_schema": dp_info.get("input_schema"),
+                    "input_default": dp_info.get("input_default"),
+                    "output_format": dp_info.get("output_format") or ("json" if structured_enabled else None),
+                    "missing_files": missing_files,
+                    "messages": [
+                        {
+                            "role": "dotprompt",
+                            "source": pt,
+                            "file_rel": rel,
+                            "text": (dp_info.get("parsed").template if dp_info.get("parsed") else prompt_source),
+                        }
+                    ],
+                    "placeholders": input_vars,
+                    "input_vars": input_vars,
+                    "model": eff_model,
+                    "structured_output_enabled": structured_enabled,
+                    "structured_output_schema": structured_schema,
+                    "eval_rel_path": eval_rel,
+                    "eval_path": eval_path,
+                    "eval_status": eval_status,
+                    "eval_case_count": eval_case_count,
+                }
+            )
+            continue
+
+        raw_messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
         slug = None
         messages: List[Dict[str, Any]] = []
         extracted_count = 0
         inline_count = 0
-        missing_files: List[str] = []
+        missing_files = []
 
         for msg in raw_messages:
             if not isinstance(msg, dict):
@@ -142,38 +279,31 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
         else:
             prompt_status = "inline"
 
+        prompt_format = "legacy_md" if extracted_count > 0 else "inline"
         placeholders = _extract_placeholders(messages, data.get("context"))
         input_vars = [p for p in placeholders if not p["is_env"]]
-
-        eval_rel = f"llm_evals/eval_{slug}.yaml"
-        eval_path = os.path.join(wf_dir, "llm_evals", f"eval_{slug}.yaml")
-        eval_case_count = 0
-        if not os.path.isfile(eval_path):
-            eval_status = "missing"
-        else:
-            try:
-                with open(eval_path, encoding="utf-8") as ef:
-                    edoc = yaml.safe_load(ef) or {}
-                cases = edoc.get("cases") if isinstance(edoc, dict) else []
-                eval_case_count = len(cases) if isinstance(cases, list) else 0
-                eval_status = "ready" if eval_case_count > 0 else "empty"
-            except Exception:
-                eval_status = "invalid"
-
-        structured_enabled = bool(data.get("structured_output_enabled"))
-        structured_schema = ((data.get("structured_output") or {}).get("schema")) if structured_enabled else None
+        eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
 
         results.append(
             {
                 "node_id": nid,
                 "title": title,
                 "slug": slug,
+                "prompt_format": prompt_format,
                 "prompt_status": prompt_status,
+                "prompt_file": None,
+                "prompt_source": None,
+                "dotprompt": {},
+                "dotprompt_error": None,
+                "dotprompt_model": None,
+                "input_schema": None,
+                "input_default": None,
+                "output_format": "json" if structured_enabled else None,
                 "missing_files": missing_files,
                 "messages": messages,
                 "placeholders": placeholders,
                 "input_vars": input_vars,
-                "model": data.get("model") or {},
+                "model": dsl_model,
                 "structured_output_enabled": structured_enabled,
                 "structured_output_schema": structured_schema,
                 "eval_rel_path": eval_rel,
@@ -213,7 +343,7 @@ def extract_llm_prompts(
     nodes: Optional[List[str]] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Extract inline LLM prompts in template.yml into prompts/<slug>/<role>.md files."""
+    """Extract inline or legacy LLM prompts in template.yml into `prompts/<slug>.prompt` Dotprompt files."""
     wf_dir = require_workflow_dir(workflow_dir)
     template_path = find_template_file(wf_dir)
     all_llm = inspect_llm_nodes(wf_dir)
@@ -233,11 +363,9 @@ def extract_llm_prompts(
         for n in all_llm:
             if only_ids is not None and n["node_id"] not in only_ids:
                 continue
-            for idx, msg in enumerate(n["messages"], start=1):
-                if msg["source"] == "inline":
-                    role = re.sub(r"[^a-zA-Z0-9_]+", "_", msg["role"]).strip("_").lower() or f"msg_{idx}"
-                    planned.append(f"prompts/{n['slug']}/{role}.md")
-        print(f"[llm extract] Dry run: would extract {len(planned)} prompt file(s).")
+            if n.get("prompt_format") != "dotprompt":
+                planned.append(f"prompts/{n['slug']}.prompt")
+        print(f"[llm extract] Dry run: would extract {len(planned)} Dotprompt file(s).")
         return {"extracted_nodes": 0, "written_files": planned, "dry_run": True}
 
     existing_prompts = _existing_prompt_map(template_path)
@@ -246,23 +374,35 @@ def extract_llm_prompts(
         dsl,
         existing_prompt_map=existing_prompts,
         only_node_ids=only_ids,
+        migrate_legacy=True,
     )
     if written_files:
         with open(template_path, "w", encoding="utf-8") as f:
             yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
-        print(f"[llm extract] Extracted {len(written_files)} prompt file(s) across {extracted_nodes} node(s).")
+        print(f"[llm extract] Extracted {len(written_files)} Dotprompt file(s) across {extracted_nodes} node(s).")
     else:
-        print("[llm extract] All selected LLM prompts are already extracted.")
+        print("[llm extract] All selected LLM prompts are already extracted as Dotprompt files.")
 
     return {"extracted_nodes": extracted_nodes, "written_files": written_files, "dry_run": False}
 
 
 def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str, str]]:
-    """Substitute {{#root.var#}} placeholders in an LLM node's messages using ``inputs``."""
+    """Render a node's Dotprompt or legacy/inline prompt messages using ``inputs``."""
     if node_info.get("missing_files"):
         raise FileNotFoundError(
             f"Missing prompt file(s) for [{node_info['node_id']}] '{node_info['title']}': "
             f"{', '.join(node_info['missing_files'])}"
+        )
+
+    if node_info.get("prompt_format") == "dotprompt":
+        if node_info.get("dotprompt_error"):
+            raise ValueError(
+                f"Invalid Dotprompt file '{node_info.get('prompt_file')}': {node_info['dotprompt_error']}"
+            )
+        return render_dotprompt_messages(
+            node_info["prompt_source"],
+            inputs,
+            source_name=node_info.get("prompt_file"),
         )
 
     input_map: Dict[str, Any] = inputs if isinstance(inputs, dict) else {"input": inputs}

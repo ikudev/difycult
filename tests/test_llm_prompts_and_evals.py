@@ -1,18 +1,20 @@
-"""Tests for LLM prompt extraction, linting, building, and pydantic-evals workflows."""
-import copy
+"""Tests for Google Dotprompt (.prompt) extraction, linting, building, and pydantic-evals workflows."""
 import json
 import os
 import tempfile
 import unittest
 
 import yaml
+from dotpromptz import Dotprompt
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import Contains, IsInstance
 from typer.testing import CliRunner
 
 from difycult.cli import app
 from difycult.core.config import reset_dirs
-from difycult.llm.runner import run_llm_evals
+from difycult.core.template_builder import Graph
+from difycult.llm.dotprompt import parse_dotprompt_file, render_dotprompt_messages
+from difycult.llm.runner import resolve_pydantic_model, run_llm_evals
 
 
 def _make_llm_dsl(*, completion_mode: bool = False, structured: bool = True) -> dict:
@@ -104,7 +106,7 @@ class TestLlmPromptsAndEvals(unittest.TestCase):
     def tearDown(self):
         reset_dirs()
 
-    def test_unpack_extracts_prompts_roundtrip_and_lint_checks_prompt_refs(self):
+    def test_unpack_extracts_dotprompt_lossless_roundtrip_and_reunpack_preserves_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw_dsl = _make_llm_dsl()
             export_yml = os.path.join(tmp, "export.yml")
@@ -114,43 +116,101 @@ class TestLlmPromptsAndEvals(unittest.TestCase):
             wf_dir = os.path.join(tmp, "wf")
             r_imp = self.runner.invoke(app, ["scaffold", "import", export_yml, wf_dir])
             self.assertEqual(r_imp.exit_code, 0, r_imp.output)
-            self.assertIn("1 LLM prompt file(s)" if False else "2 LLM prompt file(s)", r_imp.output)
+            self.assertIn("1 LLM prompt file(s)", r_imp.output)
 
-            sys_md = os.path.join(wf_dir, "prompts", "l1_summarize_text", "system.md")
-            usr_md = os.path.join(wf_dir, "prompts", "l1_summarize_text", "user.md")
-            self.assertTrue(os.path.isfile(sys_md))
-            self.assertTrue(os.path.isfile(usr_md))
+            prompt_path = os.path.join(wf_dir, "prompts", "l1_summarize_text.prompt")
+            self.assertTrue(os.path.isfile(prompt_path))
+
+            with open(prompt_path, encoding="utf-8") as f:
+                prompt_src = f.read()
+
+            # Valid Dotprompt parsed by dotpromptz
+            parsed = Dotprompt().parse(prompt_src)
+            self.assertEqual(parsed.model, "openai/gpt-4o-mini")
+            self.assertEqual(parsed.config, {"temperature": 0.2})
+            self.assertEqual(parsed.ext["dify"]["mode"], "chat")
+            self.assertEqual(parsed.ext["dify"]["provider"], "openai")
+            self.assertEqual(parsed.ext["dify"]["inputs"], {"query": "1001.query"})
+            self.assertEqual(parsed.ext["dify"]["message_ids"], ["sys-1", "usr-1"])
+            self.assertIn('{{role "system"}}', parsed.template)
+            self.assertIn("{{@env.LOCALE}}", parsed.template)
+            self.assertIn('{{role "user"}}', parsed.template)
+            self.assertIn("{{query}}", parsed.template)
 
             with open(os.path.join(wf_dir, "template.yml"), encoding="utf-8") as f:
                 tpl = yaml.safe_load(f)
-            pt = tpl["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"]
-            self.assertEqual(pt[0]["text"], "@file:prompts/l1_summarize_text/system.md")
-            self.assertEqual(pt[1]["text"], "@file:prompts/l1_summarize_text/user.md")
+            self.assertEqual(
+                tpl["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"],
+                "@file:prompts/l1_summarize_text.prompt",
+            )
 
-            # Strict lint and build pass cleanly
+            # Strict lint and build pass cleanly with exact lossless DSL roundtrip
             self.assertEqual(self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"]).exit_code, 0)
             built_path = os.path.join(tmp, "built.yml")
             r_build = self.runner.invoke(app, ["build", "-C", wf_dir, "--no-inject-env", "--out", built_path])
             self.assertEqual(r_build.exit_code, 0, r_build.output)
-            self.assertIn("2 LLM prompt file(s)", r_build.output)
+            self.assertIn("1 LLM prompt file(s)", r_build.output)
 
             with open(built_path, encoding="utf-8") as f:
                 built_dsl = yaml.safe_load(f)
             self.assertEqual(built_dsl, raw_dsl)
 
-            # Broken {{#...#}} reference inside user.md is caught by `difycult lint`
-            with open(usr_md, "a", encoding="utf-8") as f:
-                f.write("\n{{#9999.missing#}}\n")
-            r_bad_lint = self.runner.invoke(app, ["lint", "-C", wf_dir])
-            self.assertNotEqual(r_bad_lint.exit_code, 0)
-            self.assertIn("missing node 9999", r_bad_lint.output)
+            # Editing .prompt frontmatter (model, config, Picoschema output.schema) compiles into dist DSL
+            edited_prompt = """---
+model: googleai/gemini-2.5-flash
+config:
+  temperature: 0.5
+  maxOutputTokens: 512
+input:
+  schema:
+    query: string
+output:
+  format: json
+  schema:
+    answer: string
+    tags(array): string
+dify.mode: chat
+dify.provider: openai
+dify.inputs:
+  query: 1001.query
+dify.message_ids:
+  - sys-1
+  - usr-1
+---
+{{role "system"}}
+Concise answer. Locale: {{@env.LOCALE}}
 
-            # Rename prompt path -> re-unpack preserves custom path
-            with open(usr_md, "w", encoding="utf-8") as f:
-                f.write("Summarize this input: {{#1001.query#}}\n")
-            custom_usr = os.path.join(wf_dir, "prompts", "l1_summarize_text", "custom_user.md")
-            os.rename(usr_md, custom_usr)
-            pt[1]["text"] = "@file:prompts/l1_summarize_text/custom_user.md"
+{{role "user"}}
+Query: {{query}}
+"""
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(edited_prompt)
+
+            self.assertEqual(self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"]).exit_code, 0)
+            edited_build_path = os.path.join(tmp, "edited_built.yml")
+            self.assertEqual(
+                self.runner.invoke(
+                    app, ["build", "-C", wf_dir, "--no-inject-env", "--out", edited_build_path]
+                ).exit_code,
+                0,
+            )
+            with open(edited_build_path, encoding="utf-8") as f:
+                edited_dsl = yaml.safe_load(f)
+            llm_built = edited_dsl["workflow"]["graph"]["nodes"][1]["data"]
+            self.assertEqual(llm_built["model"]["provider"], "google")
+            self.assertEqual(llm_built["model"]["name"], "gemini-2.5-flash")
+            self.assertEqual(llm_built["model"]["completion_params"], {"temperature": 0.5, "max_tokens": 512})
+            self.assertTrue(llm_built["structured_output_enabled"])
+            self.assertEqual(llm_built["structured_output"]["schema"]["required"], ["answer", "tags"])
+            self.assertEqual(
+                llm_built["structured_output"]["schema"]["properties"]["tags"],
+                {"type": "array", "items": {"type": "string"}},
+            )
+
+            # Rename .prompt file -> re-unpack preserves custom path
+            custom_prompt = os.path.join(wf_dir, "prompts", "custom_summarize.prompt")
+            os.rename(prompt_path, custom_prompt)
+            tpl["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"] = "@file:prompts/custom_summarize.prompt"
             with open(os.path.join(wf_dir, "template.yml"), "w", encoding="utf-8") as f:
                 yaml.safe_dump(tpl, f, sort_keys=False)
 
@@ -159,74 +219,216 @@ class TestLlmPromptsAndEvals(unittest.TestCase):
             with open(os.path.join(wf_dir, "template.yml"), encoding="utf-8") as f:
                 tpl2 = yaml.safe_load(f)
             self.assertEqual(
-                tpl2["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"][1]["text"],
-                "@file:prompts/l1_summarize_text/custom_user.md",
+                tpl2["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"],
+                "@file:prompts/custom_summarize.prompt",
             )
 
-    def test_llm_extract_completion_mode_and_inline_lint_warning(self):
+    def test_lint_catches_invalid_dotprompt_and_mapping_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = os.path.join(tmp, "lint_wf")
+            export_yml = os.path.join(tmp, "export.yml")
+            with open(export_yml, "w", encoding="utf-8") as f:
+                yaml.safe_dump(_make_llm_dsl(), f, sort_keys=False)
+            self.assertEqual(self.runner.invoke(app, ["scaffold", "import", export_yml, wf_dir]).exit_code, 0)
+
+            prompt_path = os.path.join(wf_dir, "prompts", "l1_summarize_text.prompt")
+            with open(prompt_path, encoding="utf-8") as f:
+                valid_src = f.read()
+
+            # 1) Missing upstream node in dify.inputs
+            bad_node_ref = valid_src.replace("query: 1001.query", "query: 9999.missing")
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(bad_node_ref)
+            r1 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r1.exit_code, 0)
+            self.assertIn("missing node 9999", r1.output)
+
+            # 2) Missing @env variable
+            bad_env = valid_src.replace("{{@env.LOCALE}}", "{{@env.UNKNOWN_ENV}}")
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(bad_env)
+            r2 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r2.exit_code, 0)
+            self.assertIn("env.UNKNOWN_ENV", r2.output)
+
+            # 3) Raw {{#...#}} Dify token left in body
+            bad_raw = valid_src.replace("{{query}}", "{{query}} {{#1001.query#}}")
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(bad_raw)
+            r3 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r3.exit_code, 0)
+            self.assertIn("raw Dify token", r3.output)
+
+            # 4) Unmapped {{undeclared_var}} in body
+            bad_var = valid_src.replace("{{query}}", "{{query}} {{undeclared_var}}")
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(bad_var)
+            r4 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r4.exit_code, 0)
+            self.assertIn("undeclared_var", r4.output)
+
+            # 5) Unclosed Handlebars block
+            bad_hb = valid_src + "\n{{#if query}}missing end\n"
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(bad_hb)
+            r5 = self.runner.invoke(app, ["lint", "-C", wf_dir])
+            self.assertNotEqual(r5.exit_code, 0)
+            self.assertIn("invalid Dotprompt", r5.output)
+
+    def test_completion_mode_extract_legacy_compat_and_template_builder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # A) Completion-mode extract & lossless roundtrip
             wf_dir = os.path.join(tmp, "comp_wf")
             os.makedirs(wf_dir)
+            raw_comp = _make_llm_dsl(completion_mode=True, structured=False)
             with open(os.path.join(wf_dir, "template.yml"), "w", encoding="utf-8") as f:
-                yaml.safe_dump(_make_llm_dsl(completion_mode=True, structured=False), f, sort_keys=False)
+                yaml.safe_dump(raw_comp, f, sort_keys=False)
 
-            # Inline prompt emits lint warning under --strict
             r_strict = self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"])
             self.assertEqual(r_strict.exit_code, 1)
             self.assertIn("difycult llm extract", r_strict.output)
 
-            # `difycult llm extract` creates prompts/l1_summarize_text/prompt.md
             r_ext = self.runner.invoke(app, ["llm", "extract", "-C", wf_dir])
             self.assertEqual(r_ext.exit_code, 0, r_ext.output)
-            self.assertTrue(os.path.isfile(os.path.join(wf_dir, "prompts", "l1_summarize_text", "prompt.md")))
+            prompt_file = os.path.join(wf_dir, "prompts", "l1_summarize_text.prompt")
+            self.assertTrue(os.path.isfile(prompt_file))
+            dp_info = parse_dotprompt_file(prompt_file)
+            self.assertEqual(dp_info["dify_mode"], "completion")
+            self.assertFalse(dp_info["has_role_tags"])
             self.assertEqual(self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"]).exit_code, 0)
 
-    def test_llm_status_generate_dry_run_pydantic_evals_analyze_compare(self):
+            comp_built = os.path.join(tmp, "comp_built.yml")
+            self.assertEqual(
+                self.runner.invoke(app, ["build", "-C", wf_dir, "--no-inject-env", "--out", comp_built]).exit_code,
+                0,
+            )
+            with open(comp_built, encoding="utf-8") as f:
+                self.assertEqual(yaml.safe_load(f), raw_comp)
+
+            # B) Legacy per-message @file:prompts/<slug>/<role>.md remains buildable/lintable and can migrate
+            leg_dir = os.path.join(tmp, "leg_wf")
+            os.makedirs(os.path.join(leg_dir, "prompts", "l1_legacy"))
+            with open(os.path.join(leg_dir, "prompts", "l1_legacy", "system.md"), "w", encoding="utf-8") as f:
+                f.write("Legacy system\n")
+            with open(os.path.join(leg_dir, "prompts", "l1_legacy", "user.md"), "w", encoding="utf-8") as f:
+                f.write("Legacy user {{#1001.query#}}\n")
+            leg_dsl = _make_llm_dsl(structured=False)
+            leg_dsl["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"] = [
+                {"id": "s1", "role": "system", "text": "@file:prompts/l1_legacy/system.md"},
+                {"id": "u1", "role": "user", "text": "@file:prompts/l1_legacy/user.md"},
+            ]
+            with open(os.path.join(leg_dir, "template.yml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump(leg_dsl, f, sort_keys=False)
+            self.assertEqual(self.runner.invoke(app, ["lint", "-C", leg_dir, "--strict"]).exit_code, 0)
+            self.assertEqual(
+                self.runner.invoke(app, ["build", "-C", leg_dir, "--no-inject-env"]).exit_code,
+                0,
+            )
+            # Migrate legacy -> prompts/l1_legacy.prompt via `difycult llm extract`
+            self.assertEqual(self.runner.invoke(app, ["llm", "extract", "-C", leg_dir]).exit_code, 0)
+            self.assertTrue(os.path.isfile(os.path.join(leg_dir, "prompts", "l1_legacy.prompt")))
+
+            # C) template_builder Graph.llm(..., prompt_file=...)
+            g = Graph("17330400", model={"provider": "openai", "name": "gpt-4o-mini", "mode": "chat", "completion_params": {}})
+            llm_id = g.llm(2, "Summarize", prompt_file="l1_summarize")
+            self.assertEqual(g.by_id[llm_id]["data"]["prompt_template"], "@file:prompts/l1_summarize.prompt")
+
+    def test_dotprompt_typed_generate_dry_run_handlebars_evals_analyze_compare(self):
         with tempfile.TemporaryDirectory() as tmp:
             wf_dir = os.path.join(tmp, "eval_wf")
-            os.makedirs(wf_dir)
-            raw_dsl = _make_llm_dsl(structured=True)
-            export_yml = os.path.join(tmp, "export.yml")
-            with open(export_yml, "w", encoding="utf-8") as f:
-                yaml.safe_dump(raw_dsl, f, sort_keys=False)
+            os.makedirs(os.path.join(wf_dir, "prompts"))
 
-            self.assertEqual(self.runner.invoke(app, ["scaffold", "import", export_yml, wf_dir]).exit_code, 0)
+            # Multi-typed input schema + Picoschema nullable output.schema + Handlebars {{#if}}
+            prompt_path = os.path.join(wf_dir, "prompts", "l1_summarize_text.prompt")
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(
+                    """---
+model: googleai/gemini-2.5-flash
+config:
+  temperature: 0.1
+input:
+  default:
+    verbose: false
+  schema:
+    query: string
+    max_words: integer
+    verbose?: boolean
+output:
+  format: json
+  schema:
+    summary: string
+    score: number
+    note?: string
+dify.mode: chat
+dify.provider: google
+dify.inputs:
+  query: 1001.query
+---
+{{role "system"}}
+Respond in JSON.{{#if verbose}} Include extra note.{{/if}} Locale: {{@env.LOCALE}}
 
-            # 1) status before generate
+{{role "user"}}
+Summarize ({{max_words}} words max): {{query}}
+"""
+                )
+
+            tpl = _make_llm_dsl(structured=False)
+            tpl["workflow"]["graph"]["nodes"][1]["data"]["prompt_template"] = "@file:prompts/l1_summarize_text.prompt"
+            with open(os.path.join(wf_dir, "template.yml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump(tpl, f, sort_keys=False)
+
+            # Verify resolve_pydantic_model honors Dotprompt googleai/ prefix
+            self.assertEqual(
+                resolve_pydantic_model({}, dotprompt_model="googleai/gemini-2.5-flash"),
+                "google-gla:gemini-2.5-flash",
+            )
+
+            # 1) llm status reports dotprompt format and inputs
             r_status = self.runner.invoke(app, ["llm", "status", "-C", wf_dir, "--json"])
             self.assertEqual(r_status.exit_code, 0, r_status.output)
             st = json.loads(r_status.stdout)
-            self.assertEqual(st["llm_node_count"], 1)
-            self.assertEqual(st["nodes"][0]["prompt_status"], "extracted")
-            self.assertEqual(st["nodes"][0]["eval_status"], "missing")
-            self.assertEqual(st["nodes"][0]["input_vars"], ["query"])
+            self.assertEqual(st["nodes"][0]["prompt_format"], "dotprompt")
+            self.assertEqual(st["nodes"][0]["prompt_file"], "prompts/l1_summarize_text.prompt")
+            self.assertEqual(st["nodes"][0]["input_vars"], ["query", "max_words", "verbose"])
+            self.assertTrue(st["nodes"][0]["structured_output"])
 
-            # 2) generate pydantic-evals YAML and verify Dataset.from_file loads it
+            # 2) llm generate uses typed schema + defaults
             r_gen = self.runner.invoke(app, ["llm", "generate", "-C", wf_dir])
             self.assertEqual(r_gen.exit_code, 0, r_gen.output)
             eval_yaml = os.path.join(wf_dir, "llm_evals", "eval_l1_summarize_text.yaml")
-            self.assertTrue(os.path.isfile(eval_yaml))
-            reloaded = Dataset.from_file(eval_yaml)
-            self.assertEqual(len(reloaded.cases), 2)
+            reloaded = Dataset[dict, str, dict].from_file(eval_yaml)
+            self.assertEqual(reloaded.cases[0].inputs["max_words"], 1)
+            self.assertEqual(reloaded.cases[0].inputs["verbose"], False)
+            self.assertEqual(reloaded.cases[1].inputs["max_words"], 0)
 
-            # 3) dry-run validates prompt rendering offline
+            # Verify Handlebars {{#if verbose}} renders conditionally via dotpromptz
+            with open(prompt_path, encoding="utf-8") as f:
+                loaded_prompt_src = f.read()
+            rendered_msgs = render_dotprompt_messages(
+                loaded_prompt_src,
+                {"query": "abc", "max_words": 5, "verbose": True},
+                env={"LOCALE": "ja"},
+            )
+            self.assertIn("Include extra note.", rendered_msgs[0]["text"])
+            self.assertIn("Locale: ja", rendered_msgs[0]["text"])
+            self.assertIn("(5 words max): abc", rendered_msgs[1]["text"])
+
+            # 3) dry-run renders dotprompt via dotpromptz offline
             r_dry = self.runner.invoke(app, ["llm", "run", "-C", wf_dir, "--dry-run"])
             self.assertEqual(r_dry.exit_code, 0, r_dry.output)
             self.assertIn("Dry run OK", r_dry.stdout)
 
-            # Info reports LLM prompts & evals readiness
-            r_info = self.runner.invoke(app, ["info", "-C", wf_dir, "--json"])
-            info_data = json.loads(r_info.stdout)
-            self.assertEqual(info_data["llm_node_count"], 1)
+            # Info reports Dotprompt readiness
+            info_data = json.loads(self.runner.invoke(app, ["info", "-C", wf_dir, "--json"]).stdout)
             self.assertEqual(info_data["llm_prompts"]["extracted"], 1)
             self.assertEqual(info_data["llm_evals"]["ready"], 1)
 
-            # 4) Replace dataset evaluators with deterministic evaluators (no external LLM API calls)
+            # 4) Run evals against Picoschema output.schema (including nullable optional `note?: string`)
             ds_det = Dataset[dict, str, dict](
                 name="eval_l1_summarize_text",
                 cases=[
-                    Case(name="N-01_happy_path", inputs={"query": "hello world"}),
-                    Case(name="E-01_edge_empty_input", inputs={"query": ""}),
+                    Case(name="N-01_happy_path", inputs={"query": "hello world", "max_words": 10}),
+                    Case(name="E-01_edge_empty_input", inputs={"query": "", "max_words": 0}),
                 ],
                 evaluators=[
                     IsInstance(type_name="str"),
@@ -235,12 +437,11 @@ class TestLlmPromptsAndEvals(unittest.TestCase):
             )
             ds_det.to_file(eval_yaml, fmt="yaml", schema_path=None)
 
-            # Run 1 (baseline): E-01 returns invalid JSON -> schema_validation_error + deterministic failure
             def mock_task_baseline(node_info):
                 def _call(inputs):
                     if not inputs.get("query"):
                         return "not json"
-                    return json.dumps({"summary": "Valid summary", "score": 0.9})
+                    return json.dumps({"summary": "Valid summary", "score": 0.9, "note": None})
                 return _call
 
             rc_base, rep_base = run_llm_evals(workflow_dir=wf_dir, task_factory=mock_task_baseline)
@@ -251,28 +452,26 @@ class TestLlmPromptsAndEvals(unittest.TestCase):
             with open(base_report_path, "w", encoding="utf-8") as f:
                 json.dump(rep_base, f)
 
-            # Analyze baseline via CLI (`difycult llm analyze`)
             r_analyze = self.runner.invoke(app, ["llm", "analyze", rep_base["report_path"], "--json"])
             self.assertEqual(r_analyze.exit_code, 1, r_analyze.output)
             analysis = json.loads(r_analyze.stdout)
             cats = {c["category"] for c in analysis["clusters"]}
             self.assertIn("schema_validation_error", cats)
 
-            # Run 2 (fixed prompt): both cases pass ValidJsonSchemaEvaluator + deterministic evaluators
             def mock_task_fixed(node_info):
                 def _call(inputs):
-                    return json.dumps({"summary": f"Summary for {inputs.get('query', '')}", "score": 1.0})
+                    return json.dumps(
+                        {"summary": f"Summary for {inputs.get('query', '')}", "score": 1.0, "note": "ok"}
+                    )
                 return _call
 
             rc_cand, rep_cand = run_llm_evals(workflow_dir=wf_dir, task_factory=mock_task_fixed)
             self.assertEqual(rc_cand, 0)
             self.assertEqual(rep_cand["passed"], 2)
-            self.assertEqual(rep_cand["failed"], 0)
             cand_report_path = os.path.join(tmp, "candidate_report.json")
             with open(cand_report_path, "w", encoding="utf-8") as f:
                 json.dump(rep_cand, f)
 
-            # Compare baseline -> candidate shows fix and +50% pass rate delta
             r_cmp = self.runner.invoke(
                 app, ["llm", "compare", base_report_path, cand_report_path, "--json"]
             )

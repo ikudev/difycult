@@ -11,6 +11,45 @@ from difycult.core.config import require_workflow_dir
 from difycult.llm.prompts import inspect_llm_nodes, match_llm_nodes
 
 
+def _primary_schema_type(prop_schema: Any) -> str:
+    if not isinstance(prop_schema, dict):
+        return "string"
+    raw_type = prop_schema.get("type")
+    if isinstance(raw_type, list):
+        for t in raw_type:
+            if t != "null":
+                return str(t).lower()
+        return "string"
+    if isinstance(raw_type, str):
+        return raw_type.lower()
+    return "string"
+
+
+def _sample_value(name: str, prop_schema: Any, defaults: Dict[str, Any], *, edge: bool) -> Any:
+    if not edge and name in defaults:
+        return defaults[name]
+    if isinstance(prop_schema, dict) and isinstance(prop_schema.get("enum"), list):
+        choices = [c for c in prop_schema["enum"] if c is not None]
+        if choices:
+            return choices[0]
+
+    ptype = _primary_schema_type(prop_schema)
+    if ptype == "integer":
+        return 0 if edge else 1
+    if ptype == "number":
+        return 0.0 if edge else 1.0
+    if ptype == "boolean":
+        return False if edge else True
+    if ptype == "array":
+        if edge:
+            return []
+        item_schema = prop_schema.get("items") if isinstance(prop_schema, dict) else None
+        return [_sample_value(f"{name}_item", item_schema, {}, edge=False)]
+    if ptype == "object":
+        return {}
+    return "" if edge else f"Sample {name}"
+
+
 def generate_llm_evals(
     workflow_dir: Optional[str] = None,
     *,
@@ -48,9 +87,19 @@ def generate_llm_evals(
             print(f"[llm generate] Would create {rel_path} (dry-run)")
             continue
 
+        input_schema = node_info.get("input_schema") or {}
+        schema_props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
+        defaults = node_info.get("input_default") or {}
         input_vars = node_info.get("input_vars") or []
-        happy_inputs = {v["alias"]: f"Sample {v['alias']}" for v in input_vars}
-        edge_inputs = {v["alias"]: "" for v in input_vars}
+
+        happy_inputs: Dict[str, Any] = {}
+        edge_inputs: Dict[str, Any] = {}
+        for v in input_vars:
+            alias = v["alias"]
+            prop_schema = schema_props.get(alias)
+            happy_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=False)
+            edge_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=True)
+
         meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
 
         cases = [

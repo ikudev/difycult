@@ -9,6 +9,7 @@ description = "The Agent CLI for Dify workflows — scaffold, develop, test, lin
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "dotpromptz>=1.0.1",
     "pydantic-evals>=1.0.0",
     "pyyaml>=6.0",
     "typer>=0.12.0",

@@ -51,10 +51,13 @@ def _classify_llm_case(rec: Dict[str, Any]) -> Dict[str, Any]:
 
     if task_error:
         msg = str(task_error)
-        if "Missing input" in msg or "Missing prompt file" in msg:
+        if "Missing input" in msg or "Missing prompt file" in msg or "Invalid Dotprompt" in msg:
             category = "prompt_render_error"
             ev_name = "prompt_render"
-            action = "Check {{#...#}} placeholders in prompts/<slug>/ and case inputs in llm_evals/eval_<slug>.yaml."
+            action = (
+                "Check prompts/<slug>.prompt frontmatter (dify.inputs, input.schema, Handlebars blocks) "
+                "and case inputs in llm_evals/eval_<slug>.yaml."
+            )
         else:
             category = "model_api_error"
             ev_name = "model_call"
@@ -79,12 +82,18 @@ def _classify_llm_case(rec: Dict[str, Any]) -> Dict[str, Any]:
             category = "schema_validation_error"
             ev_name, info = schema_fail
             reason = str(info.get("reason") or "JSON schema validation failed")
-            action = "Update prompts/<slug>/system.md or user.md to enforce exact JSON output structure and required keys."
+            action = (
+                "Update prompts/<slug>.prompt ({{role \"system\"}}/output.schema) to enforce exact "
+                "JSON structure and required keys without markdown fences."
+            )
         elif judge_fail is not None:
             category = "llm_judge_failed"
             ev_name, info = judge_fail
             reason = str(info.get("reason") or "LLMJudge rubric failed")
-            action = "Refine instructions, constraints, or few-shot examples in prompts/<slug>/ to address the judge rationale."
+            action = (
+                "Refine instructions, constraints, config, or few-shot examples in prompts/<slug>.prompt "
+                "to address the judge rationale."
+            )
         else:
             ev_name, info = failed_assertions[0]
             category = "deterministic_assertion_failed"

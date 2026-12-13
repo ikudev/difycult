@@ -51,7 +51,8 @@ src/difycult/
     cmd_test.py             `difycult test` (`run`, `generate`, `status`, `evaluate`)
   llm/
     __init__.py
-    prompts.py              LLM node inspection, `prompts/<slug>/<role>.md` extraction & rendering
+    dotprompt.py            Google Dotprompt (.prompt) parser, extractor & Dify compiler (`dotpromptz`)
+    prompts.py              LLM node inspection, `prompts/<slug>.prompt` extraction & rendering
     generator.py            Native `pydantic-evals` YAML dataset generator (`llm generate`)
     runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `llm compare`
     analyzer.py             LLM eval failure clustering and triage (`llm analyze`)
@@ -103,7 +104,7 @@ uv run python -m unittest discover -s tests -v
 uv build --out-dir /tmp/difycult-dist
 ```
 
-Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`). Keep `src/difycult/core/` free of Typer/Rich/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
+Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, `dotpromptz>=1.0.1`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`). Keep `src/difycult/core/` free of Typer/Rich/dotpromptz/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
 
 ## Conventions
 

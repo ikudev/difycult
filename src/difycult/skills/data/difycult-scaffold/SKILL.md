@@ -56,9 +56,9 @@ If this fails with 401/403/404 or a connection error, switch to Route B (`refere
 
 ## 2. Directory layout created
 
-- `template.yml` — workflow DSL with Code node bodies replaced by `@file:nodes/n<k>_<slug>.py`, LLM prompt messages replaced by `@file:prompts/l<k>_<slug>/<role>.md`, and environment variable `value` fields blanked.
+- `template.yml` — workflow DSL with Code node bodies replaced by `@file:nodes/n<k>_<slug>.py`, LLM `prompt_template` replaced by `@file:prompts/l<k>_<slug>.prompt`, and environment variable `value` fields blanked.
 - `nodes/*.py` and `nodes/__init__.py` — standalone sandbox-ready Code nodes (no `difycult` import).
-- `prompts/<slug>/<role>.md` — standalone LLM node prompt files (when LLM nodes are present).
+- `prompts/<slug>.prompt` — standalone Google Dotprompt files (when LLM nodes are present).
 - `tests/test_<module>.py` — `unittest` files (`unpack` generates minimal `callable(main)` stubs; upgrade with `difycult test generate --replace-stubs`).
 - `e2e/testcases.json`, `e2e/input/`, `e2e/output/`.
 - `dist/` and `.gitignore` (ignoring `.env`, `dist/*.yml`, `dist/*.yaml`, `dist/*.ifpkg`, and `e2e/output/`).

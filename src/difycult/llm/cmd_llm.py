@@ -39,11 +39,14 @@ def cmd_llm_status(
                     "node_id": n["node_id"],
                     "title": n["title"],
                     "slug": n["slug"],
+                    "prompt_format": n.get("prompt_format"),
                     "prompt_status": n["prompt_status"],
+                    "prompt_file": n.get("prompt_file"),
                     "prompt_files": [m["file_rel"] or "inline" for m in n["messages"]],
                     "input_vars": [v["alias"] for v in n["input_vars"]],
-                    "model": f"{n['model'].get('provider', '')}:{n['model'].get('name', '')}".strip(":"),
+                    "model": n.get("dotprompt_model") or f"{n['model'].get('provider', '')}:{n['model'].get('name', '')}".strip(":"),
                     "structured_output": n["structured_output_enabled"],
+                    "output_format": n.get("output_format"),
                     "eval_rel_path": n["eval_rel_path"],
                     "eval_status": n["eval_status"],
                     "eval_case_count": n["eval_case_count"],
@@ -80,7 +83,7 @@ def cmd_llm_extract(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Preview extraction without writing files.")] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Extract inline LLM prompts from template.yml into prompts/<slug>/<role>.md."""
+    """Extract inline LLM prompts from template.yml into Dotprompt files (prompts/<slug>.prompt)."""
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
     run_guarded(
         lambda: (

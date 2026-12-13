@@ -22,7 +22,7 @@ Before editing, run `difycult info -C <dir>` to check `authoring_mode` (`studio`
 ## 1. Studio-authored vs Generated
 
 - **Generated (`make_template.py` exists):** Never hand-edit `template.yml` — the next script run overwrites it. Edit `make_template.py` (using `difycult.core.template_builder`) and run `uv run python make_template.py` twice (second run must be a no-op). Read `references/template-builder.md`.
-- **Studio-authored (default):** Edit `template.yml`, `nodes/*.py`, and `prompts/<slug>/*.md` directly; `difycult build` compiles them into `dist/<name>.yml`.
+- **Studio-authored (default):** Edit `template.yml`, `nodes/*.py`, and `prompts/<slug>.prompt` directly; `difycult build` compiles them into `dist/<name>.yml`.
 
 ## 2. Edit here or in Studio?
 

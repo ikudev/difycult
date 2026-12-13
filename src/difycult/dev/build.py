@@ -11,6 +11,7 @@ from difycult.core.config import (
     require_workflow_dir,
     resolve_dist_dir,
 )
+from difycult.llm.dotprompt import compile_dotprompt_into_dify_node
 
 
 def _validate_signature(py_path: str, code_str: str, expected_vars: list, title: str, nid: str):
@@ -71,21 +72,31 @@ def build_dsl(
                 count += 1
         elif ntype == "llm":
             pt = data.get("prompt_template")
-            messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
-            for msg in messages:
-                if not isinstance(msg, dict):
-                    continue
-                ref = msg.get("text", "")
-                if isinstance(ref, str) and ref.startswith("@file:"):
-                    rel = ref[len("@file:"):].strip()
-                    prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
-                    if not os.path.isfile(prompt_path):
-                        raise FileNotFoundError(
-                            f"Prompt file not found for [{node.get('id', '')}] '{data.get('title', '')}': {prompt_path}"
-                        )
-                    with open(prompt_path, encoding="utf-8") as pf:
-                        msg["text"] = pf.read().rstrip("\n")
-                    prompt_count += 1
+            if isinstance(pt, str) and pt.startswith("@file:"):
+                rel = pt[len("@file:"):].strip()
+                prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+                if not os.path.isfile(prompt_path):
+                    raise FileNotFoundError(
+                        f"Prompt file not found for [{node.get('id', '')}] '{data.get('title', '')}': {prompt_path}"
+                    )
+                compile_dotprompt_into_dify_node(prompt_path, data)
+                prompt_count += 1
+            else:
+                messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+                for msg in messages:
+                    if not isinstance(msg, dict):
+                        continue
+                    ref = msg.get("text", "")
+                    if isinstance(ref, str) and ref.startswith("@file:"):
+                        rel = ref[len("@file:"):].strip()
+                        prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+                        if not os.path.isfile(prompt_path):
+                            raise FileNotFoundError(
+                                f"Prompt file not found for [{node.get('id', '')}] '{data.get('title', '')}': {prompt_path}"
+                            )
+                        with open(prompt_path, encoding="utf-8") as pf:
+                            msg["text"] = pf.read().rstrip("\n")
+                        prompt_count += 1
 
     if inject_env:
         for ev in (dsl.get("workflow") or {}).get("environment_variables", []):

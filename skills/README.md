@@ -10,6 +10,6 @@ Agent skills for building, testing, evaluating, and shipping Dify workflows as c
 | `difycult-scaffold` | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
 | `difycult-develop` | Develop Dify Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
 | `difycult-test` | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
-| `difycult-llm` | Extract LLM prompts (`prompts/<slug>/<role>.md`) and generate, run, analyze, and fix `pydantic-evals` per LLM node |
+| `difycult-llm` | Extract LLM prompts as Google Dotprompt files (`prompts/<slug>.prompt`) and generate, run, analyze, and fix `pydantic-evals` per LLM node |
 | `difycult-eval` | Design `e2e/test_spec.md`, generate cases/fixtures (`eval generate`), validate, run, analyze/fix failures (`eval analyze`), compare, and report |
 | `difycult-deploy` | Preflight checks, Console API upload or guided manual Studio Import + Publish cooperation, and post-deploy verification |

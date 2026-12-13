@@ -7,10 +7,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+import jsonschema
 from pydantic_evals import Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext, LLMJudge
 
 from difycult.core.config import load_workflow_env, require_workflow_dir
+from difycult.llm.dotprompt import dotprompt_model_to_pydantic, normalize_dotprompt_config
 from difycult.llm.prompts import inspect_llm_nodes, match_llm_nodes, render_llm_messages
 
 _DIFY_PROVIDER_PREFIX = {
@@ -27,13 +29,21 @@ _DIFY_PROVIDER_PREFIX = {
 }
 
 
-def resolve_pydantic_model(dify_model_cfg: Dict[str, Any], override: Optional[str] = None) -> str:
-    """Resolve a pydantic-ai model identifier from CLI override, env, or Dify DSL config."""
+def resolve_pydantic_model(
+    dify_model_cfg: Dict[str, Any],
+    override: Optional[str] = None,
+    *,
+    dotprompt_model: Optional[str] = None,
+) -> str:
+    """Resolve a pydantic-ai model identifier from CLI override, env, Dotprompt, or Dify DSL config."""
     if override and override.strip():
         return override.strip()
     env_model = os.environ.get("DIFYCULT_LLM_MODEL", "").strip()
     if env_model:
         return env_model
+    dp_mapped = dotprompt_model_to_pydantic(dotprompt_model)
+    if dp_mapped:
+        return dp_mapped
 
     provider = str(dify_model_cfg.get("provider") or "").strip().lower()
     name = str(dify_model_cfg.get("name") or "").strip()
@@ -69,28 +79,9 @@ def _strip_json_fence(raw: str) -> str:
     return s
 
 
-def _matches_json_schema_type(value: Any, schema_type: str) -> bool:
-    t = schema_type.lower()
-    if t == "string":
-        return isinstance(value, str)
-    if t == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if t == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if t == "boolean":
-        return isinstance(value, bool)
-    if t == "array":
-        return isinstance(value, list)
-    if t == "object":
-        return isinstance(value, dict)
-    if t == "null":
-        return value is None
-    return True
-
-
 @dataclass
 class ValidJsonSchemaEvaluator(Evaluator[dict[str, Any], str, dict[str, Any]]):
-    """Verify LLM output parses as JSON and matches a node's structured_output schema."""
+    """Verify LLM output parses as JSON and validates against a node's output JSON Schema."""
 
     schema: Dict[str, Any]
 
@@ -103,30 +94,15 @@ class ValidJsonSchemaEvaluator(Evaluator[dict[str, Any], str, dict[str, Any]]):
         except (json.JSONDecodeError, TypeError) as exc:
             return EvaluationReason(value=False, reason=f"Invalid JSON output: {exc}")
 
-        expected_type = self.schema.get("type")
-        if isinstance(expected_type, str) and not _matches_json_schema_type(parsed, expected_type):
-            return EvaluationReason(
-                value=False,
-                reason=f"Expected JSON type '{expected_type}', got {type(parsed).__name__}",
-            )
-        if isinstance(parsed, dict):
-            required = self.schema.get("required") or []
-            missing = [k for k in required if k not in parsed]
-            if missing:
-                return EvaluationReason(
-                    value=False,
-                    reason=f"Missing required JSON fields: {', '.join(missing)}",
-                )
-            props = self.schema.get("properties") or {}
-            for prop_name, prop_schema in props.items():
-                if prop_name in parsed and isinstance(prop_schema, dict):
-                    ptype = prop_schema.get("type")
-                    if isinstance(ptype, str) and not _matches_json_schema_type(parsed[prop_name], ptype):
-                        return EvaluationReason(
-                            value=False,
-                            reason=f"Field '{prop_name}' expected '{ptype}', got {type(parsed[prop_name]).__name__}",
-                        )
-        return EvaluationReason(value=True, reason="Valid JSON matching structured_output schema")
+        try:
+            jsonschema.validate(instance=parsed, schema=self.schema)
+        except jsonschema.ValidationError as exc:
+            path = ".".join(str(p) for p in exc.absolute_path)
+            loc = f" at '{path}'" if path else ""
+            return EvaluationReason(value=False, reason=f"JSON schema validation failed{loc}: {exc.message}")
+        except jsonschema.SchemaError as exc:
+            return EvaluationReason(value=False, reason=f"Invalid output JSON schema: {exc.message}")
+        return EvaluationReason(value=True, reason="Valid JSON matching output schema")
 
 
 def _execute_llm_node_call(
@@ -143,11 +119,13 @@ def _execute_llm_node_call(
     non_system = [m["text"] for m in messages if m["role"] != "system" and m["text"]]
     user_prompt = "\n\n".join(non_system) if non_system else ""
 
-    params = (node_info.get("model") or {}).get("completion_params") or {}
+    dp_cfg = (node_info.get("dotprompt") or {}).get("config")
+    raw_params = dp_cfg if isinstance(dp_cfg, dict) else ((node_info.get("model") or {}).get("completion_params") or {})
+    params = normalize_dotprompt_config(raw_params)
     model_settings: Dict[str, Any] = {}
-    for src_key, dst_key in (("temperature", "temperature"), ("max_tokens", "max_tokens"), ("top_p", "top_p")):
-        if src_key in params and params[src_key] is not None:
-            model_settings[dst_key] = params[src_key]
+    for key in ("temperature", "max_tokens", "top_p"):
+        if key in params and params[key] is not None:
+            model_settings[key] = params[key]
 
     try:
         agent = Agent(
@@ -248,7 +226,11 @@ def run_llm_evals(
             task_fn = task_factory(node_info)
             model_used = model or "custom-task"
         else:
-            model_used = resolve_pydantic_model(node_info["model"], override=model)
+            model_used = resolve_pydantic_model(
+                node_info["model"],
+                override=model,
+                dotprompt_model=node_info.get("dotprompt_model"),
+            )
             task_fn = lambda inputs, _ni=node_info, _ms=model_used: _execute_llm_node_call(
                 _ni, inputs, model_spec=_ms
             )

@@ -3,7 +3,7 @@ import copy
 import json
 import os
 import re
-from typing import Optional
+from typing import Any, Optional
 import yaml
 
 from difycult.core.config import (
@@ -17,6 +17,7 @@ from difycult.core.package import (
     load_dify_source,
     slugify_workflow_name,
 )
+from difycult.llm.dotprompt import dify_llm_node_to_dotprompt
 
 # Optional overrides: Code node title -> file slug (e.g. "Pre-Process": "preprocess")
 TITLE_SLUG_MAP: dict = {}
@@ -66,7 +67,7 @@ def _existing_node_map(template_path: str) -> dict:
 
 
 def _existing_prompt_map(template_path: str) -> dict:
-    """Map (node_id, msg_key) -> existing @file:prompts/... path from template.yml."""
+    """Map node_id -> existing @file:prompts/<slug>.prompt path (and legacy slugs) from template.yml."""
     if not os.path.isfile(template_path):
         return {}
     with open(template_path, encoding="utf-8") as f:
@@ -78,34 +79,43 @@ def _existing_prompt_map(template_path: str) -> dict:
             continue
         nid = str(n.get("id", ""))
         pt = data.get("prompt_template")
-        if isinstance(pt, list):
-            for idx, msg in enumerate(pt):
+        if isinstance(pt, str) and pt.startswith("@file:"):
+            mapping[nid] = pt[len("@file:"):].strip()
+        elif isinstance(pt, list):
+            for msg in pt:
                 if isinstance(msg, dict):
                     text = msg.get("text")
-                    if isinstance(text, str) and text.startswith("@file:"):
-                        rel = text[len("@file:"):].strip()
-                        msg_key = str(msg.get("id") or f"idx:{idx}")
-                        mapping[(nid, msg_key)] = rel
-                        mapping.setdefault((nid, f"idx:{idx}"), rel)
+                    if isinstance(text, str) and text.startswith("@file:prompts/"):
+                        parts = text[len("@file:"):].strip().split("/")
+                        if len(parts) >= 3 and parts[1]:
+                            mapping.setdefault((nid, "legacy_slug"), parts[1])
+                            break
         elif isinstance(pt, dict):
             text = pt.get("text")
-            if isinstance(text, str) and text.startswith("@file:"):
-                mapping[(nid, "prompt")] = text[len("@file:"):].strip()
+            if isinstance(text, str) and text.startswith("@file:prompts/"):
+                parts = text[len("@file:"):].strip().split("/")
+                if len(parts) >= 3 and parts[1]:
+                    mapping.setdefault((nid, "legacy_slug"), parts[1])
     return mapping
 
 
-def _prompt_folder_for_node(
-    nid: str,
-    title: str,
-    llm_idx: int,
-    existing_prompt_map: dict,
-) -> str:
-    for (map_nid, _), rel in existing_prompt_map.items():
-        if map_nid == nid and rel.startswith("prompts/"):
-            parts = rel.split("/")
-            if len(parts) >= 3 and parts[1]:
-                return parts[1]
-    return f"l{llm_idx}_{_slugify(title, nid)}"
+def _inline_legacy_prompt_files(workflow_dir: str, pt: Any) -> bool:
+    """Resolve legacy per-message @file:prompts/<slug>/<role>.md back to inline text for migration."""
+    messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+    changed = False
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        text = msg.get("text")
+        if isinstance(text, str) and text.startswith("@file:"):
+            rel = text[len("@file:"):].strip()
+            abs_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
+            if not os.path.isfile(abs_path):
+                raise FileNotFoundError(f"Legacy prompt file missing during migration: {abs_path}")
+            with open(abs_path, encoding="utf-8") as pf:
+                msg["text"] = pf.read().rstrip("\n")
+            changed = True
+    return changed
 
 
 def extract_prompts_in_dsl(
@@ -114,8 +124,9 @@ def extract_prompts_in_dsl(
     existing_prompt_map: Optional[dict] = None,
     *,
     only_node_ids: Optional[set[str]] = None,
+    migrate_legacy: bool = False,
 ) -> tuple[int, list[str]]:
-    """Extract inline LLM prompt_template texts into prompts/<slug>/<role>.md files."""
+    """Extract LLM prompt definitions into Dotprompt files (`prompts/<slug>.prompt`)."""
     existing_map = existing_prompt_map or {}
     wf = dsl_copy.get("workflow")
     if not isinstance(wf, dict):
@@ -135,51 +146,36 @@ def extract_prompts_in_dsl(
         if only_node_ids is not None and nid not in only_node_ids:
             continue
 
-        title = str(data.get("title") or f"llm_{llm_idx}")
-        slug = _prompt_folder_for_node(nid, title, llm_idx, existing_map)
         pt = data.get("prompt_template")
-        node_touched = False
+        if isinstance(pt, str) and pt.startswith("@file:"):
+            # Already extracted to a Dotprompt file
+            continue
 
-        if isinstance(pt, list):
-            role_counts: dict[str, int] = {}
-            for msg_idx, msg in enumerate(pt):
-                if not isinstance(msg, dict):
-                    continue
-                role = re.sub(r"[^a-zA-Z0-9_]+", "_", str(msg.get("role") or "message")).strip("_").lower() or "message"
-                role_counts[role] = role_counts.get(role, 0) + 1
-                default_fname = f"{role}.md" if role_counts[role] == 1 else f"{role}_{role_counts[role]}.md"
+        messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
+        has_legacy_refs = any(
+            isinstance(m, dict) and isinstance(m.get("text"), str) and m["text"].startswith("@file:")
+            for m in messages
+        )
+        if has_legacy_refs:
+            if not migrate_legacy:
+                continue
+            _inline_legacy_prompt_files(workflow_dir, pt)
 
-                msg_id = msg.get("id")
-                rel_path = (
-                    (existing_map.get((nid, str(msg_id))) if msg_id else None)
-                    or existing_map.get((nid, f"idx:{msg_idx}"))
-                    or f"prompts/{slug}/{default_fname}"
-                )
-                text = msg.get("text")
-                if isinstance(text, str) and not text.startswith("@file:"):
-                    abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
-                    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-                    rendered = (text.rstrip("\n") + "\n") if text else ""
-                    with open(abs_path, "w", encoding="utf-8") as pf:
-                        pf.write(rendered)
-                    msg["text"] = f"@file:{rel_path}"
-                    written_paths.append(rel_path)
-                    node_touched = True
-        elif isinstance(pt, dict):
-            rel_path = existing_map.get((nid, "prompt")) or f"prompts/{slug}/prompt.md"
-            text = pt.get("text")
-            if isinstance(text, str) and not text.startswith("@file:"):
-                abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
-                os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-                rendered = (text.rstrip("\n") + "\n") if text else ""
-                with open(abs_path, "w", encoding="utf-8") as pf:
-                    pf.write(rendered)
-                pt["text"] = f"@file:{rel_path}"
-                written_paths.append(rel_path)
-                node_touched = True
+        if not messages:
+            continue
 
-        if node_touched:
-            extracted_nodes += 1
+        title = str(data.get("title") or f"llm_{llm_idx}")
+        slug = existing_map.get((nid, "legacy_slug")) or f"l{llm_idx}_{_slugify(title, nid)}"
+        rel_path = existing_map.get(nid) or f"prompts/{slug}.prompt"
+        abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        dotprompt_content = dify_llm_node_to_dotprompt(node, graph_nodes=nodes)
+        with open(abs_path, "w", encoding="utf-8") as pf:
+            pf.write(dotprompt_content)
+
+        data["prompt_template"] = f"@file:{rel_path}"
+        written_paths.append(rel_path)
+        extracted_nodes += 1
 
     return extracted_nodes, written_paths
 

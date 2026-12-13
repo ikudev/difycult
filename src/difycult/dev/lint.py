@@ -7,6 +7,12 @@ from typing import List, Optional, Tuple
 import yaml
 
 from difycult.core.config import require_workflow_dir
+from difycult.llm.dotprompt import (
+    DotpromptError,
+    FrontmatterError,
+    compile_dotprompt_into_dify_node,
+    parse_dotprompt_file,
+)
 
 SPECIAL_SELECTOR_ROOTS = {"sys", "env", "conversation", "rag"}
 TEMPLATE_REF = re.compile(r"\{\{#([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)#\}\}")
@@ -139,6 +145,61 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
 
         if t == "llm":
             pt = data.get("prompt_template")
+            if isinstance(pt, str) and pt.startswith("@file:"):
+                rel = pt[len("@file:"):].strip()
+                prompt_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
+                if not os.path.isfile(prompt_path):
+                    errors.append(f"{label(nid)} @file prompt target missing: {prompt_path}")
+                    continue
+                try:
+                    dp_info = parse_dotprompt_file(prompt_path)
+                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                    errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
+                    continue
+
+                raw_dify_tokens = dp_info.get("raw_dify_tokens") or []
+                for bad_tok in raw_dify_tokens:
+                    errors.append(
+                        f"{label(nid)} {rel}: raw Dify token '{bad_tok}' in Dotprompt body; "
+                        "use {{var}} + dify.inputs (or {{@env.NAME}}) instead"
+                    )
+                if raw_dify_tokens:
+                    continue
+
+                try:
+                    compile_dotprompt_into_dify_node(prompt_path, dict(data), info=dp_info)
+                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                    errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
+                    continue
+
+                dify_inputs = dp_info.get("dify_inputs") or {}
+                input_default = dp_info.get("input_default") or {}
+                for alias, selector in dify_inputs.items():
+                    if selector == "context":
+                        if not (isinstance(data.get("context"), dict) and data["context"].get("enabled")):
+                            warnings.append(
+                                f"{label(nid)} {rel}: dify.inputs.{alias}='context' but node context is disabled"
+                            )
+                        continue
+                    if "." not in selector:
+                        errors.append(
+                            f"{label(nid)} {rel}: dify.inputs.{alias}='{selector}' must be '<node_id>.<var>' or 'context'"
+                        )
+                        continue
+                    ref_node, ref_var = selector.split(".", 1)
+                    check_ref(nid, ref_node, ref_var, f"dify.inputs.{alias} in {rel}")
+
+                for ev_name in dp_info.get("env_vars") or []:
+                    check_ref(nid, "env", ev_name, f"{{{{@env.{ev_name}}}}} in {rel}")
+
+                for tvar in dp_info.get("template_vars") or []:
+                    if tvar not in dify_inputs and tvar not in input_default:
+                        errors.append(
+                            f"{label(nid)} {rel}: unmapped template variable '{{{{{tvar}}}}}' "
+                            "(add to dify.inputs or input.default)"
+                        )
+                continue
+
             messages = pt if isinstance(pt, list) else ([pt] if isinstance(pt, dict) else [])
             for msg in messages:
                 if not isinstance(msg, dict):

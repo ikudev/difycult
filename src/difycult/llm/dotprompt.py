@@ -1,0 +1,728 @@
+"""Google Dotprompt (.prompt) parsing, extraction, rendering, and Dify DSL compilation."""
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import os
+import re
+from typing import Any, Coroutine, Dict, List, Optional, Tuple, TypeVar
+
+import yaml
+from dotpromptz import DataArgument, Dotprompt, ParsedPrompt, PromptMetadata, TextPart
+from dotpromptz._errors import DotpromptError, FrontmatterError
+
+from difycult.core.config import BlockDumper
+
+_T = TypeVar("_T")
+
+DIFY_TEMPLATE_REF = re.compile(r"\{\{#([A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_.\-]+)?)#\}\}")
+ENV_CONTEXT_REF = re.compile(r"@env\.([A-Za-z0-9_]+)")
+_HB_COMMENT_LONG = re.compile(r"\{\{!--.*?--\}\}", re.DOTALL)
+_HB_COMMENT_SHORT = re.compile(r"\{\{!.*?\}\}", re.DOTALL)
+_HB_TAG = re.compile(r"\{\{\{(.*?)\}\}\}|\{\{(.*?)\}\}", re.DOTALL)
+_HB_STR_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_HB_BLOCK_PARAMS = re.compile(r"\bas\s*\|([^|]+)\|")
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+_HB_KEYWORDS = {
+    "role",
+    "history",
+    "media",
+    "section",
+    "json",
+    "if",
+    "unless",
+    "each",
+    "with",
+    "lookup",
+    "log",
+    "ifEquals",
+    "unlessEquals",
+    "else",
+    "this",
+    "true",
+    "false",
+    "null",
+    "undefined",
+}
+
+_DIFY_PROVIDER_TO_DP_PREFIX = {
+    "openai": "openai",
+    "langgenius/openai/openai": "openai",
+    "google": "googleai",
+    "gemini": "googleai",
+    "langgenius/gemini/google": "googleai",
+    "anthropic": "anthropic",
+    "langgenius/anthropic/anthropic": "anthropic",
+    "groq": "groq",
+    "mistral": "mistral",
+    "cohere": "cohere",
+}
+
+_DP_PREFIX_TO_DIFY_PROVIDER = {
+    "openai": "openai",
+    "googleai": "google",
+    "google-gla": "google",
+    "vertexai": "google",
+    "anthropic": "anthropic",
+    "groq": "groq",
+    "mistral": "mistral",
+    "cohere": "cohere",
+}
+
+_DP_PREFIX_TO_PYDANTIC = {
+    "openai": "openai",
+    "googleai": "google-gla",
+    "google-gla": "google-gla",
+    "gemini": "google-gla",
+    "anthropic": "anthropic",
+    "groq": "groq",
+    "mistral": "mistral",
+    "cohere": "cohere",
+}
+
+_DP_CONFIG_KEY_MAP = {
+    "maxOutputTokens": "max_tokens",
+    "topP": "top_p",
+    "topK": "top_k",
+    "stopSequences": "stop",
+}
+
+
+def _run_async(coro: Coroutine[Any, Any, _T]) -> _T:
+    """Execute an async dotpromptz coroutine safely from synchronous code."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _canonical_dp_prefix(provider: str) -> str:
+    norm = provider.strip().lower()
+    if norm in _DIFY_PROVIDER_TO_DP_PREFIX:
+        return _DIFY_PROVIDER_TO_DP_PREFIX[norm]
+    for key, mapped in _DIFY_PROVIDER_TO_DP_PREFIX.items():
+        if key in norm:
+            return mapped
+    return provider.strip()
+
+
+def dify_model_to_dotprompt(model_cfg: Dict[str, Any]) -> Optional[str]:
+    """Convert a Dify node ``data.model`` dict to a Dotprompt ``provider/name`` string."""
+    name = str((model_cfg or {}).get("name") or "").strip()
+    if not name:
+        return None
+    if "/" in name:
+        return name
+    provider = str((model_cfg or {}).get("provider") or "").strip()
+    if not provider:
+        return name
+    prefix = _canonical_dp_prefix(provider)
+    return f"{prefix}/{name}"
+
+
+def dotprompt_model_to_pydantic(dp_model: Optional[str]) -> Optional[str]:
+    """Convert a Dotprompt ``model`` string (e.g. ``googleai/gemini-2.5-flash``) to pydantic-ai format."""
+    if not dp_model or not str(dp_model).strip():
+        return None
+    raw = str(dp_model).strip()
+    if ":" in raw and "/" not in raw:
+        return raw
+    if "/" not in raw:
+        return raw
+    prefix, name = raw.split("/", 1)
+    mapped = _DP_PREFIX_TO_PYDANTIC.get(prefix.lower(), prefix.lower())
+    return f"{mapped}:{name}"
+
+
+def normalize_dotprompt_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normalize Dotprompt ``config`` keys (camelCase or snake_case) into Dify ``completion_params``."""
+    if not isinstance(config, dict):
+        return {}
+    normalized: Dict[str, Any] = {}
+    for k, v in config.items():
+        dst = _DP_CONFIG_KEY_MAP.get(k, k)
+        normalized[dst] = v
+    return normalized
+
+
+def dotprompt_model_to_dify(
+    dp_model: Optional[str],
+    existing_model: Optional[Dict[str, Any]],
+    *,
+    dify_provider: Optional[str] = None,
+    dify_mode: Optional[str] = None,
+    dp_config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Merge Dotprompt frontmatter model/config fields back into Dify ``data.model``."""
+    out: Dict[str, Any] = dict(existing_model) if isinstance(existing_model, dict) else {}
+
+    if dp_model and str(dp_model).strip():
+        raw = str(dp_model).strip()
+        if dify_provider and raw.startswith(f"{dify_provider}/"):
+            out["provider"] = dify_provider
+            out["name"] = raw[len(dify_provider) + 1 :]
+        elif "/" in raw:
+            prefix, name = raw.split("/", 1)
+            out["name"] = name
+            if dify_provider and _canonical_dp_prefix(dify_provider).lower() == prefix.lower():
+                out["provider"] = dify_provider
+            else:
+                out["provider"] = _DP_PREFIX_TO_DIFY_PROVIDER.get(prefix.lower(), prefix)
+        elif ":" in raw:
+            prefix, name = raw.split(":", 1)
+            out["name"] = name
+            if dify_provider and _canonical_dp_prefix(dify_provider).lower() == prefix.lower():
+                out["provider"] = dify_provider
+            else:
+                out["provider"] = _DP_PREFIX_TO_DIFY_PROVIDER.get(prefix.lower(), prefix)
+        else:
+            out["name"] = raw
+            if dify_provider and "provider" not in out:
+                out["provider"] = dify_provider
+    elif dify_provider and "provider" not in out:
+        out["provider"] = dify_provider
+
+    if dify_mode:
+        out["mode"] = dify_mode
+
+    if isinstance(dp_config, dict):
+        out["completion_params"] = normalize_dotprompt_config(dp_config)
+
+    return out
+
+
+def _infer_picoschema_type_for_selector(
+    root: str,
+    var: str,
+    nodes_by_id: Dict[str, Dict[str, Any]],
+    context_cfg: Any,
+) -> str:
+    """Infer a concise Picoschema type string from upstream Dify node metadata."""
+    if root == "context" and var == "context" and isinstance(context_cfg, dict):
+        sel = context_cfg.get("variable_selector")
+        if isinstance(sel, list) and len(sel) >= 2:
+            root, var = str(sel[0]), str(sel[1])
+        else:
+            return "string"
+
+    node = nodes_by_id.get(root)
+    if not isinstance(node, dict):
+        return "string"
+    data = node.get("data") or {}
+    ntype = data.get("type")
+
+    if ntype == "start":
+        for v in data.get("variables") or []:
+            if isinstance(v, dict) and str(v.get("variable") or "") == var:
+                vtype = str(v.get("type") or "").lower()
+                if vtype == "number":
+                    return "number"
+                if vtype == "checkbox":
+                    return "boolean"
+                if vtype.startswith("array"):
+                    return "any[]"
+                if vtype == "object":
+                    return "object"
+                return "string"
+    elif ntype == "code":
+        outputs = data.get("outputs") or {}
+        top = var.split(".")[0]
+        if isinstance(outputs, dict) and isinstance(outputs.get(top), dict):
+            otype = str(outputs[top].get("type") or "").lower()
+            if otype == "number":
+                return "number"
+            if otype == "boolean":
+                return "boolean"
+            if otype == "object":
+                return "object"
+            if otype == "array[string]":
+                return "string[]"
+            if otype == "array[number]":
+                return "number[]"
+            if otype == "array[object]":
+                return "object[]"
+            if otype.startswith("array"):
+                return "any[]"
+    return "string"
+
+
+def _make_alias(root: str, var: str, leaf_counts: Dict[str, int], used_aliases: set[str]) -> str:
+    leaf = re.sub(r"[^A-Za-z0-9_]+", "_", var).strip("_") or "input"
+    if not leaf[0].isalpha() and leaf[0] != "_":
+        leaf = f"v_{leaf}"
+
+    if leaf_counts.get(leaf, 0) == 1 and leaf not in _HB_KEYWORDS:
+        base = leaf
+    else:
+        clean_root = re.sub(r"[^A-Za-z0-9_]+", "_", root).strip("_") or "node"
+        base = f"n{clean_root}_{leaf}"
+
+    candidate = base
+    counter = 2
+    while candidate in used_aliases or candidate in _HB_KEYWORDS or not _IDENT_RE.match(candidate):
+        candidate = f"{base}_{counter}"
+        counter += 1
+    used_aliases.add(candidate)
+    return candidate
+
+
+def _dify_role_to_dotprompt(role: str) -> str:
+    r = (role or "user").strip().lower()
+    if r == "assistant":
+        return "model"
+    if r in ("system", "user", "model"):
+        return r
+    return r
+
+
+def _dotprompt_role_to_dify(role: str) -> str:
+    r = (role or "user").strip().lower()
+    if r == "model":
+        return "assistant"
+    return r
+
+
+def dify_llm_node_to_dotprompt(
+    node: Dict[str, Any],
+    graph_nodes: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Serialize a Dify LLM node (prompt messages, model, config, structured_output) to `.prompt` format."""
+    data = node.get("data") or {}
+    pt = data.get("prompt_template")
+    is_completion = isinstance(pt, dict)
+    raw_messages = [pt] if isinstance(pt, dict) else (pt if isinstance(pt, list) else [])
+
+    nodes_by_id = {str(n.get("id", "")): n for n in (graph_nodes or []) if isinstance(n, dict)}
+
+    # Collect unique {{#...#}} tokens in order of appearance
+    raw_refs: list[tuple[str, str, str]] = []  # (token, root, var)
+    seen_tokens: set[str] = set()
+    for msg in raw_messages:
+        if not isinstance(msg, dict):
+            continue
+        text = str(msg.get("text") or "")
+        for m in DIFY_TEMPLATE_REF.finditer(text):
+            token = m.group(0)
+            if token in seen_tokens:
+                continue
+            seen_tokens.add(token)
+            inner = m.group(1)
+            if "." in inner:
+                root, var = inner.split(".", 1)
+            else:
+                root, var = inner, inner
+            raw_refs.append((token, root, var))
+
+    non_env = [(t, r, v) for t, r, v in raw_refs if r != "env"]
+    leaf_counts: Dict[str, int] = {}
+    for _, _, v in non_env:
+        leaf = re.sub(r"[^A-Za-z0-9_]+", "_", v).strip("_") or "input"
+        if not leaf[0].isalpha() and leaf[0] != "_":
+            leaf = f"v_{leaf}"
+        leaf_counts[leaf] = leaf_counts.get(leaf, 0) + 1
+
+    token_replacements: Dict[str, str] = {}
+    dify_inputs: Dict[str, str] = {}
+    input_schema: Dict[str, str] = {}
+    used_aliases: set[str] = set()
+
+    context_cfg = data.get("context")
+    for token, root, var in raw_refs:
+        if root == "env":
+            token_replacements[token] = f"{{{{@env.{var}}}}}"
+            continue
+        alias = _make_alias(root, var, leaf_counts, used_aliases)
+        token_replacements[token] = f"{{{{{alias}}}}}"
+        selector = "context" if (root == "context" and var == "context") else f"{root}.{var}"
+        dify_inputs[alias] = selector
+        input_schema[alias] = _infer_picoschema_type_for_selector(root, var, nodes_by_id, context_cfg)
+
+    model_cfg = data.get("model") if isinstance(data.get("model"), dict) else {}
+    frontmatter: Dict[str, Any] = {}
+
+    dp_model = dify_model_to_dotprompt(model_cfg)
+    if dp_model:
+        frontmatter["model"] = dp_model
+
+    comp_params = model_cfg.get("completion_params")
+    if isinstance(comp_params, dict) and comp_params:
+        frontmatter["config"] = dict(comp_params)
+
+    if input_schema:
+        frontmatter["input"] = {"schema": input_schema}
+
+    structured_enabled = bool(data.get("structured_output_enabled"))
+    structured_schema = (data.get("structured_output") or {}).get("schema") if structured_enabled else None
+    if structured_enabled and isinstance(structured_schema, dict):
+        frontmatter["output"] = {
+            "format": "json",
+            "schema": structured_schema,
+        }
+
+    mode = model_cfg.get("mode")
+    if mode:
+        frontmatter["dify.mode"] = str(mode)
+    else:
+        frontmatter["dify.mode"] = "completion" if is_completion else "chat"
+
+    provider = model_cfg.get("provider")
+    if provider:
+        frontmatter["dify.provider"] = str(provider)
+
+    if dify_inputs:
+        frontmatter["dify.inputs"] = dify_inputs
+
+    if not is_completion and raw_messages:
+        msg_ids = [msg.get("id") for msg in raw_messages if isinstance(msg, dict)]
+        if any(mid is not None for mid in msg_ids):
+            frontmatter["dify.message_ids"] = msg_ids
+
+    # Build body
+    def _convert_text(raw_text: str) -> str:
+        out = raw_text
+        for token, replacement in token_replacements.items():
+            out = out.replace(token, replacement)
+        return out
+
+    if is_completion:
+        raw_text = str((raw_messages[0] if raw_messages else {}).get("text") or "")
+        body = _convert_text(raw_text).rstrip("\n")
+    else:
+        blocks: list[str] = []
+        for msg in raw_messages:
+            if not isinstance(msg, dict):
+                continue
+            dp_role = _dify_role_to_dotprompt(str(msg.get("role") or "user"))
+            msg_text = _convert_text(str(msg.get("text") or ""))
+            blocks.append(f'{{{{role "{dp_role}"}}}}\n{msg_text}')
+        body = "\n\n".join(blocks)
+
+    fm_yaml = yaml.dump(
+        frontmatter,
+        Dumper=BlockDumper,
+        allow_unicode=True,
+        sort_keys=False,
+        width=120,
+    ).rstrip("\n")
+    if body:
+        return f"---\n{fm_yaml}\n---\n{body}\n"
+    return f"---\n{fm_yaml}\n---\n"
+
+
+def extract_template_vars_and_env(template: str) -> Tuple[List[str], List[str], List[str]]:
+    """Inspect a Handlebars template body for referenced input variable roots, @env names, and raw Dify tokens."""
+    raw_dify_tokens = [m.group(0) for m in DIFY_TEMPLATE_REF.finditer(template)]
+
+    cleaned = _HB_COMMENT_LONG.sub("", template)
+    cleaned = _HB_COMMENT_SHORT.sub("", cleaned)
+
+    env_vars: List[str] = []
+    seen_env: set[str] = set()
+    for m in ENV_CONTEXT_REF.finditer(cleaned):
+        name = m.group(1)
+        if name not in seen_env:
+            seen_env.add(name)
+            env_vars.append(name)
+
+    block_locals_stack: list[set[str]] = []
+    var_roots: List[str] = []
+    seen_vars: set[str] = set()
+
+    def _active_locals() -> set[str]:
+        active: set[str] = set()
+        for s in block_locals_stack:
+            active |= s
+        return active
+
+    def _record_token(tok: str) -> None:
+        tok = tok.strip()
+        if not tok or tok.startswith("@") or tok in (".", "..") or tok.startswith("(") or tok.endswith(")"):
+            return
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+            return
+        root = tok.split(".", 1)[0].split("/", 1)[0]
+        if not root or root in _HB_KEYWORDS or root in _active_locals():
+            return
+        if not _IDENT_RE.match(root):
+            return
+        if root not in seen_vars:
+            seen_vars.add(root)
+            var_roots.append(root)
+
+    for tag_match in _HB_TAG.finditer(cleaned):
+        raw_expr = tag_match.group(1) if tag_match.group(1) is not None else tag_match.group(2)
+        expr = raw_expr.strip()
+        if not expr:
+            continue
+        if expr.startswith("/"):
+            if block_locals_stack:
+                block_locals_stack.pop()
+            continue
+        if expr.startswith(">") or expr.startswith("!"):
+            continue
+        if expr == "else":
+            continue
+
+        is_block_open = expr.startswith("#")
+        if is_block_open:
+            expr = expr[1:].strip()
+
+        # Extract block params `as |item idx|` if present
+        locals_added: set[str] = set()
+        bp_match = _HB_BLOCK_PARAMS.search(expr)
+        if bp_match:
+            locals_added = {p.strip() for p in bp_match.group(1).split() if p.strip()}
+            expr = expr[: bp_match.start()].strip()
+        if is_block_open:
+            block_locals_stack.append(locals_added)
+
+        # Strip quoted string literals and named hash arguments `key=val`
+        expr_no_strings = _HB_STR_LITERAL.sub(" ", expr)
+        tokens = expr_no_strings.split()
+        if not tokens:
+            continue
+
+        head = tokens[0]
+        if is_block_open or head in _HB_KEYWORDS:
+            # Helper or block helper: inspect positional arguments and hash values
+            for tok in tokens[1:]:
+                if "=" in tok:
+                    _, val = tok.split("=", 1)
+                    _record_token(val)
+                else:
+                    _record_token(tok)
+        else:
+            _record_token(head)
+            for tok in tokens[1:]:
+                if "=" in tok:
+                    _, val = tok.split("=", 1)
+                    _record_token(val)
+                else:
+                    _record_token(tok)
+
+    return var_roots, env_vars, raw_dify_tokens
+
+
+def parse_dotprompt_source(source: str, *, source_name: Optional[str] = None) -> Dict[str, Any]:
+    """Parse a `.prompt` string via ``dotpromptz`` and resolve Picoschema + extension fields."""
+    dp = Dotprompt()
+    parsed: ParsedPrompt[Any] = dp.parse(source, source_name=source_name)
+    meta: PromptMetadata[Any] = _run_async(dp.render_metadata(parsed))
+
+    ext = meta.ext if isinstance(meta.ext, dict) else {}
+    dify_ext = ext.get("dify") if isinstance(ext.get("dify"), dict) else {}
+
+    raw_dify_inputs = dify_ext.get("inputs") if isinstance(dify_ext.get("inputs"), dict) else {}
+    dify_inputs: Dict[str, str] = {str(k): str(v) for k, v in raw_dify_inputs.items()}
+
+    raw_msg_ids = dify_ext.get("message_ids")
+    dify_message_ids: Optional[List[Optional[str]]] = (
+        [None if mid is None else str(mid) for mid in raw_msg_ids]
+        if isinstance(raw_msg_ids, list)
+        else None
+    )
+
+    input_schema = meta.input.schema if meta.input and isinstance(meta.input.schema, dict) else None
+    input_default = meta.input.default if meta.input and isinstance(meta.input.default, dict) else None
+    output_format = meta.output.format if meta.output else None
+    output_schema = meta.output.schema if meta.output and isinstance(meta.output.schema, dict) else None
+
+    template_vars, env_vars, raw_dify_tokens = extract_template_vars_and_env(parsed.template)
+    has_role_tags = bool(re.search(r"\{\{\s*role\s+", parsed.template))
+
+    return {
+        "source_path": source_name,
+        "source": source,
+        "parsed": parsed,
+        "metadata": meta,
+        "model": meta.model,
+        "config": dict(meta.config) if isinstance(meta.config, dict) else None,
+        "input_schema": input_schema,
+        "input_default": input_default,
+        "output_format": output_format,
+        "output_schema": output_schema,
+        "dify_ext": dify_ext,
+        "dify_inputs": dify_inputs,
+        "dify_mode": str(dify_ext["mode"]) if dify_ext.get("mode") else None,
+        "dify_provider": str(dify_ext["provider"]) if dify_ext.get("provider") else None,
+        "dify_message_ids": dify_message_ids,
+        "template_vars": template_vars,
+        "env_vars": env_vars,
+        "raw_dify_tokens": raw_dify_tokens,
+        "has_role_tags": has_role_tags,
+    }
+
+
+def parse_dotprompt_file(prompt_path: str) -> Dict[str, Any]:
+    """Read and parse a `.prompt` file from disk."""
+    with open(prompt_path, encoding="utf-8") as f:
+        source = f.read()
+    return parse_dotprompt_source(source, source_name=prompt_path)
+
+
+def _rendered_messages_to_dicts(rendered_messages: list[Any], *, dify_roles: bool = False) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+    for msg in rendered_messages:
+        role_val = msg.role.value if hasattr(msg.role, "value") else str(msg.role)
+        role = _dotprompt_role_to_dify(role_val) if dify_roles else str(role_val)
+        text = "".join(p.text for p in msg.content if isinstance(p, TextPart)).strip("\n")
+        out.append({"role": role, "text": text})
+    return out
+
+
+def render_dotprompt_messages(
+    source: str,
+    inputs: Any,
+    *,
+    env: Optional[Dict[str, str]] = None,
+    source_name: Optional[str] = None,
+) -> List[Dict[str, str]]:
+    """Render a `.prompt` template with runtime inputs and environment variables via ``dotpromptz``."""
+    info = parse_dotprompt_source(source, source_name=source_name)
+    raw_map: Dict[str, Any] = dict(inputs) if isinstance(inputs, dict) else {"input": inputs}
+
+    dify_inputs: Dict[str, str] = info["dify_inputs"]
+    input_schema = info.get("input_schema") or {}
+    schema_props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
+    schema_required = [str(k) for k in (input_schema.get("required") or [])]
+    defaults = info.get("input_default") or {}
+
+    expected_keys: list[str] = []
+    for k in list(dify_inputs.keys()) + list(schema_props.keys()) + info["template_vars"]:
+        if k not in expected_keys:
+            expected_keys.append(k)
+
+    resolved: Dict[str, Any] = dict(raw_map)
+    # Map selector keys (e.g. "1001.query") -> alias ("query") if caller supplied selector
+    for alias, selector in dify_inputs.items():
+        if alias not in resolved and selector in raw_map:
+            resolved[alias] = raw_map[selector]
+
+    # Single-input ergonomic fallback when caller passed a 1-key dict
+    if len(expected_keys) == 1 and len(raw_map) == 1 and expected_keys[0] not in resolved:
+        resolved[expected_keys[0]] = next(iter(raw_map.values()))
+
+    required_keys: list[str] = []
+    for k in expected_keys:
+        # Respect optionality from schema when schema defines properties; otherwise require dify_inputs/template_vars
+        is_required = (k in schema_required) if schema_props else True
+        if not schema_props and k in defaults:
+            is_required = False
+        if k in defaults:
+            is_required = False
+        if is_required and k not in resolved:
+            required_keys.append(k)
+
+    if required_keys:
+        details = ", ".join(
+            f"{k} ({dify_inputs[k]})" if k in dify_inputs else k for k in required_keys
+        )
+        label = source_name or "Dotprompt"
+        raise ValueError(f"Missing input(s) for '{label}': {details}")
+
+    env_ctx = dict(os.environ) if env is None else dict(env)
+    rendered = _run_async(
+        Dotprompt().render(
+            source,
+            DataArgument(input=resolved, context={"env": env_ctx}),
+        )
+    )
+    return _rendered_messages_to_dicts(rendered.messages, dify_roles=False)
+
+
+def compile_dotprompt_into_dify_node(
+    prompt_path: str,
+    node_data: Dict[str, Any],
+    *,
+    info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Render a `.prompt` file back into Dify `{{#root.var#}}` tokens and sync frontmatter into ``node_data``."""
+    parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
+    source = parsed_info["source"]
+    dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
+    env_vars: List[str] = parsed_info["env_vars"]
+
+    input_tokens: Dict[str, str] = {}
+    for alias, selector in dify_inputs.items():
+        if selector == "context":
+            input_tokens[alias] = "{{#context#}}"
+        else:
+            input_tokens[alias] = f"{{{{#{selector}#}}}}"
+
+    # Fallback placeholder for template_vars declared only in input_schema/default without dify.inputs
+    for tv in parsed_info["template_vars"]:
+        if tv not in input_tokens and tv not in (parsed_info.get("input_default") or {}):
+            input_tokens.setdefault(tv, f"{{{{#{tv}#}}}}")
+
+    env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in env_vars}
+
+    rendered = _run_async(
+        Dotprompt().render(
+            source,
+            DataArgument(input=input_tokens, context={"env": env_tokens}),
+        )
+    )
+    messages = _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+
+    dify_mode = parsed_info.get("dify_mode")
+    existing_model = node_data.get("model") if isinstance(node_data.get("model"), dict) else {}
+    existing_mode = existing_model.get("mode")
+    is_completion = (
+        dify_mode == "completion"
+        or (dify_mode is None and existing_mode == "completion" and not parsed_info.get("has_role_tags"))
+    )
+
+    if is_completion:
+        combined_text = "\n\n".join(m["text"] for m in messages if m["text"] is not None)
+        node_data["prompt_template"] = {"text": combined_text}
+    else:
+        msg_ids = parsed_info.get("dify_message_ids") or []
+        dify_messages: List[Dict[str, Any]] = []
+        for idx, msg in enumerate(messages):
+            entry: Dict[str, Any] = {}
+            if idx < len(msg_ids) and msg_ids[idx]:
+                entry["id"] = msg_ids[idx]
+            entry["role"] = msg["role"]
+            entry["text"] = msg["text"]
+            dify_messages.append(entry)
+        node_data["prompt_template"] = dify_messages
+
+    node_data["model"] = dotprompt_model_to_dify(
+        parsed_info.get("model"),
+        existing_model,
+        dify_provider=parsed_info.get("dify_provider"),
+        dify_mode=parsed_info.get("dify_mode"),
+        dp_config=parsed_info.get("config"),
+    )
+
+    output_format = parsed_info.get("output_format")
+    output_schema = parsed_info.get("output_schema")
+    if isinstance(output_schema, dict) and output_format in (None, "json"):
+        node_data["structured_output_enabled"] = True
+        so = node_data.get("structured_output") if isinstance(node_data.get("structured_output"), dict) else {}
+        node_data["structured_output"] = {**so, "schema": output_schema}
+    elif output_format == "text":
+        node_data["structured_output_enabled"] = False
+
+    return parsed_info
+
+
+__all__ = [
+    "DIFY_TEMPLATE_REF",
+    "DotpromptError",
+    "ENV_CONTEXT_REF",
+    "FrontmatterError",
+    "compile_dotprompt_into_dify_node",
+    "dify_llm_node_to_dotprompt",
+    "dify_model_to_dotprompt",
+    "dotprompt_model_to_dify",
+    "dotprompt_model_to_pydantic",
+    "extract_template_vars_and_env",
+    "normalize_dotprompt_config",
+    "parse_dotprompt_file",
+    "parse_dotprompt_source",
+    "render_dotprompt_messages",
+]

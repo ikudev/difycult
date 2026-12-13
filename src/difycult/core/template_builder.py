@@ -255,11 +255,12 @@ class Graph:
         data = {"cases": cases, "desc": "", "selected": False, "title": title, "type": "if-else"}
         return self.add(num, data, x, y, height=120, parent_id=parent_id)
 
-    def llm(self, num, title: str, system_text: str, user_text: str, x: float = 0, y: float = 0,
+    def llm(self, num, title: str, system_text: str = "", user_text: str = "", x: float = 0, y: float = 0,
             parent_id: Optional[str] = None, schema: Optional[dict] = None, vision_selector: Optional[list] = None,
-            model: Optional[dict] = None) -> str:
-        """LLM node (system + user prompt). On error it continues with text '{}' (schema) or ''.
+            model: Optional[dict] = None, prompt_file: Optional[str] = None) -> str:
+        """LLM node (Dotprompt file or system + user prompt). On error it continues with '{}' (schema) or ''.
 
+        prompt_file: optional slug or path (e.g. 'l1_summarize' -> '@file:prompts/l1_summarize.prompt').
         schema: enables structured output. vision_selector: file selector to send as images.
         model: overrides the Graph's default model.
         """
@@ -267,16 +268,27 @@ class Graph:
         if model is None:
             raise ValueError("llm(): pass model= or create Graph(model=...)")
         n = num if isinstance(num, int) else 0
+        if prompt_file is not None:
+            raw_pf = prompt_file.strip()
+            if raw_pf.startswith("@file:"):
+                prompt_template: Any = raw_pf
+            elif "/" in raw_pf or raw_pf.endswith(".prompt"):
+                ref = raw_pf if raw_pf.startswith("prompts/") else f"prompts/{raw_pf}"
+                prompt_template = f"@file:{ref}"
+            else:
+                prompt_template = f"@file:prompts/{raw_pf}.prompt"
+        else:
+            prompt_template = [
+                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000001", "role": "system", "text": system_text},
+                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000002", "role": "user", "text": user_text},
+            ]
         data = {
             "context": {"enabled": False, "variable_selector": []},
             "default_value": [{"key": "text", "type": "string", "value": "{}" if schema is not None else ""}],
             "desc": "",
             "error_strategy": "default-value",
             "model": model,
-            "prompt_template": [
-                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000001", "role": "system", "text": system_text},
-                {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000002", "role": "user", "text": user_text},
-            ],
+            "prompt_template": prompt_template,
             "selected": False,
         }
         if schema is not None:
