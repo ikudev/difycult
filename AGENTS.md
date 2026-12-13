@@ -53,16 +53,16 @@ src/difycult/
     __init__.py
     dotprompt.py            Google Dotprompt (.prompt) parser, extractor & Dify compiler (`dotpromptz`)
     prompts.py              LLM node inspection, `prompts/<slug>.prompt` extraction & rendering
-    generator.py            Native `pydantic-evals` YAML dataset generator (`llm generate`)
-    runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `llm compare`
-    analyzer.py             LLM eval failure clustering and triage (`llm analyze`)
-    cmd_llm.py              `difycult llm` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)
+    generator.py            Native `pydantic-evals` YAML dataset generator (`eval llm generate`)
+    runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `eval llm compare`
+    analyzer.py             LLM eval failure clustering and triage (`eval llm analyze`)
+    cmd_llm.py              `difycult llm` (`status`, `extract`) & `difycult eval llm` (`generate`, `run`, `analyze`, `compare`)
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`
-    generator.py            Starter E2E case and fixture generator (`eval generate`)
-    analyzer.py             E2E failure clustering and root-cause triage (`eval analyze`)
-    cmd_eval.py             `difycult eval` (`generate`, `validate`, `run`, `analyze`, `compare`)
+    generator.py            Starter E2E case and fixture generator (`eval workflow generate`)
+    analyzer.py             E2E failure clustering and root-cause triage (`eval workflow analyze`)
+    cmd_eval.py             `difycult eval` umbrella (`llm` & `workflow`: `generate`, `validate`, `run`, `analyze`, `compare`)
   sync/
     __init__.py
     download.py             Console API export
@@ -115,4 +115,4 @@ Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, `dotpromptz>=1.0.1`, an
 - **Test CLI behavior in isolated temp directories** (via `tempfile.TemporaryDirectory`) so tests never rely on or pollute the repository root.
 - **Validate both `uv run` (editable) and built wheel installs** when changing packaging, path resolution, bundled skills, or CLI commands.
 - **Preserve `.env` precedence**: existing shell environment > `<workflow_dir>/.env` > CWD `.env`.
-- **Ask the user before running** live Dify operations (`deploy` without `--dry-run`, `sync upload`, `sync pull`, `sync download`, or live `eval run`) against real instances.
+- **Ask the user before running** live Dify or LLM quota operations (`deploy` without `--dry-run`, `sync upload`, `sync pull`, `sync download`, live `eval workflow run`, or live `eval llm run`).

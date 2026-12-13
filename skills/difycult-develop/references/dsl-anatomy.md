@@ -71,4 +71,4 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - nodes with no incoming edge;
 - inline `code:` or inline LLM `prompt_template` text instead of `@file:`.
 
-`lint` cannot statically check LLM, tool, or other node outputs, dynamically built return dicts, or anything Dify validates only at import time. Run `difycult eval run` to verify runtime behavior in Dify.
+`lint` cannot statically check LLM, tool, or other node outputs, dynamically built return dicts, or anything Dify validates only at import time. Run `difycult eval workflow run` to verify runtime behavior in Dify.

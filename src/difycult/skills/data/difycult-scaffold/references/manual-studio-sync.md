@@ -32,4 +32,4 @@ Send concise instructions like:
 
 Since you don't need Console API credentials for manual sync, ask the user only for what is actually needed:
 - **Local dev & unit tests only (`difycult check`):** only workflow `environment_variables` values (if injecting secrets into `dist/<name>.yml`).
-- **Live E2E (`difycult eval run`):** `DIFY_BASE_URL` (e.g. `https://api.dify.ai/v1`) and `DIFY_WORKFLOW_API_KEY` (found in Studio under **API Access** in the left sidebar → **API Key**).
+- **Live E2E (`difycult eval workflow run`):** `DIFY_BASE_URL` (e.g. `https://api.dify.ai/v1`) and `DIFY_WORKFLOW_API_KEY` (found in Studio under **API Access** in the left sidebar → **API Key**).

@@ -1,4 +1,4 @@
-"""Tests for `difycult eval generate` and `difycult eval analyze`."""
+"""Tests for `difycult eval workflow generate` and `difycult eval workflow analyze`."""
 import json
 import os
 import tempfile
@@ -100,13 +100,13 @@ class TestEvalGenerateAndAnalyze(unittest.TestCase):
             _write_rich_workflow(wf_dir)
 
             # 1) --dry-run writes nothing
-            r_dry = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir, "--dry-run"])
+            r_dry = self.runner.invoke(app, ["eval", "workflow", "generate", "-C", wf_dir, "--dry-run"])
             self.assertEqual(r_dry.exit_code, 0, r_dry.output)
             self.assertFalse(os.path.isfile(os.path.join(wf_dir, "e2e", "testcases.json")))
             self.assertFalse(os.path.isfile(os.path.join(wf_dir, "e2e", "input", "sample_doc.pdf")))
 
             # 2) Generate starter cases + fixtures
-            r_gen = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir])
+            r_gen = self.runner.invoke(app, ["eval", "workflow", "generate", "-C", wf_dir])
             self.assertEqual(r_gen.exit_code, 0, r_gen.output)
             tc_path = os.path.join(wf_dir, "e2e", "testcases.json")
             self.assertTrue(os.path.isfile(tc_path))
@@ -118,13 +118,13 @@ class TestEvalGenerateAndAnalyze(unittest.TestCase):
             case_ids = [c["case_id"] for c in suite["cases"]]
             self.assertEqual(case_ids, ["N-01", "N-02", "B-01", "E-01", "F-01"])
 
-            # 3) Generated testcases.json + fixtures must immediately pass `difycult eval validate`
-            r_val = self.runner.invoke(app, ["eval", "validate", "-C", wf_dir])
+            # 3) Generated testcases.json + fixtures must immediately pass `difycult eval workflow validate`
+            r_val = self.runner.invoke(app, ["eval", "workflow", "validate", "-C", wf_dir])
             self.assertEqual(r_val.exit_code, 0, r_val.output)
             self.assertIn("5/5 passed", r_val.stdout)
 
             # 4) Re-running without --merge/--force fails safely
-            r_conflict = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir])
+            r_conflict = self.runner.invoke(app, ["eval", "workflow", "generate", "-C", wf_dir])
             self.assertNotEqual(r_conflict.exit_code, 0)
             self.assertIn("--merge", r_conflict.output)
 
@@ -135,14 +135,14 @@ class TestEvalGenerateAndAnalyze(unittest.TestCase):
             ]
             with open(tc_path, "w", encoding="utf-8") as f:
                 json.dump(suite, f)
-            r_merge = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir, "--merge"])
+            r_merge = self.runner.invoke(app, ["eval", "workflow", "generate", "-C", wf_dir, "--merge"])
             self.assertEqual(r_merge.exit_code, 0, r_merge.output)
             with open(tc_path, encoding="utf-8") as f:
                 merged_ids = [c["case_id"] for c in json.load(f)["cases"]]
             self.assertEqual(merged_ids, ["CUSTOM-01", "N-01", "N-02", "B-01", "E-01", "F-01"])
 
             # 6) --force overwrites back to clean generated set
-            r_force = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir, "--force"])
+            r_force = self.runner.invoke(app, ["eval", "workflow", "generate", "-C", wf_dir, "--force"])
             self.assertEqual(r_force.exit_code, 0, r_force.output)
             with open(tc_path, encoding="utf-8") as f:
                 forced_ids = [c["case_id"] for c in json.load(f)["cases"]]
@@ -223,13 +223,13 @@ class TestEvalGenerateAndAnalyze(unittest.TestCase):
             with open(os.path.join(run_pass_dir, "report.json"), "w", encoding="utf-8") as f:
                 json.dump(pass_report, f)
 
-            r_pass = self.runner.invoke(app, ["eval", "analyze", "-C", wf_dir])
+            r_pass = self.runner.invoke(app, ["eval", "workflow", "analyze", "-C", wf_dir])
             self.assertEqual(r_pass.exit_code, 0, r_pass.output)
             self.assertIn("1/1 passed", r_pass.stdout)
             self.assertIn("Failures : none", r_pass.stdout)
 
             # Analyze the failing run explicitly with --json
-            r_fail = self.runner.invoke(app, ["eval", "analyze", run_fail_dir, "--json"])
+            r_fail = self.runner.invoke(app, ["eval", "workflow", "analyze", run_fail_dir, "--json"])
             self.assertEqual(r_fail.exit_code, 1, r_fail.output)
             data = json.loads(r_fail.stdout)
             self.assertEqual(data["failed"], 4)

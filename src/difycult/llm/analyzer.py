@@ -33,7 +33,7 @@ def resolve_llm_report_path(target: Optional[str] = None, workflow_dir: Optional
     ]
     if not run_dirs:
         raise FileNotFoundError(
-            f"No LLM eval reports found under {output_dir}. Run 'difycult llm run' first."
+            f"No LLM eval reports found under {output_dir}. Run 'difycult eval llm run' first."
         )
     return os.path.join(run_dirs[0], "report.json")
 

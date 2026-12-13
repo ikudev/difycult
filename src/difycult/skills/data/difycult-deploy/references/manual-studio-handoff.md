@@ -30,7 +30,7 @@ Send a concise checklist like this (adapt app name, file path, and env note):
 ## 3. Resume after the user confirms
 
 - **If `Workflow API: ready`** (`DIFY_BASE_URL` + `DIFY_WORKFLOW_API_KEY` set):
-  Run targeted E2E cases (`difycult eval run -C <dir> --case ...`).
-  If `difycult eval analyze` reports `stale_published_app` (`node '...' did not run`), ask the user to confirm they clicked **Publish → Update** after importing (not just Save/Import).
+  Run targeted E2E cases (`difycult eval workflow run -C <dir> --case ...`).
+  If `difycult eval workflow analyze` reports `stale_published_app` (`node '...' did not run`), ask the user to confirm they clicked **Publish → Update** after importing (not just Save/Import).
 - **If `Workflow API` is also not configured**:
   Give the user concrete test inputs from `e2e/testcases.json` (`N-01`, `E-01`, etc.) to paste into Dify Studio's **Run** panel, and ask them to share the output or any failing node's error/inputs so you can inspect and fix locally.

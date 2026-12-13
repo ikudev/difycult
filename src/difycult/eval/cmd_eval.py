@@ -1,4 +1,4 @@
-"""Typer commands for `difycult eval` (`generate`, `validate`, `run`, `analyze`, `compare`)."""
+"""Typer commands for `difycult eval` (`llm` and `workflow` sub-groups)."""
 import json
 from pathlib import Path
 from typing import Annotated, List, Optional
@@ -9,15 +9,25 @@ from difycult._cli_helpers import WorkflowDirOpt, resolve_dirs, run_guarded
 from difycult.eval.analyzer import analyze_run
 from difycult.eval.generator import generate_e2e_cases
 from difycult.eval.runner import compare_reports, run_e2e_tests
+from difycult.llm.cmd_llm import llm_eval_app
 
 eval_app = typer.Typer(
     name="eval",
-    help="Generate, validate, run, analyze, and compare workflow E2E evaluations.",
+    help="Evaluate individual LLM nodes (eval llm) or full workflows end-to-end (eval workflow).",
     no_args_is_help=True,
 )
 
+workflow_eval_app = typer.Typer(
+    name="workflow",
+    help="Generate, validate, run, analyze, and compare full-workflow E2E evaluations against Dify.",
+    no_args_is_help=True,
+)
 
-@eval_app.command("generate")
+eval_app.add_typer(llm_eval_app, name="llm")
+eval_app.add_typer(workflow_eval_app, name="workflow")
+
+
+@workflow_eval_app.command("generate")
 def cmd_eval_generate(
     ctx: typer.Context,
     out: Annotated[
@@ -54,7 +64,7 @@ def cmd_eval_generate(
     )
 
 
-@eval_app.command(
+@workflow_eval_app.command(
     "run",
     context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
 )
@@ -71,7 +81,7 @@ def cmd_eval_run(
     run_guarded(lambda: run_e2e_tests(extra_args=list(ctx.args), workflow_dir=wf_dir))
 
 
-@eval_app.command("validate")
+@workflow_eval_app.command("validate")
 def cmd_eval_validate(
     ctx: typer.Context,
     testcases: Annotated[
@@ -94,7 +104,7 @@ def cmd_eval_validate(
     run_guarded(lambda: run_e2e_tests(extra_args=args, workflow_dir=wf_dir))
 
 
-@eval_app.command("analyze")
+@workflow_eval_app.command("analyze")
 def cmd_eval_analyze(
     ctx: typer.Context,
     target: Annotated[
@@ -139,7 +149,7 @@ def cmd_eval_analyze(
     run_guarded(_run)
 
 
-@eval_app.command("compare")
+@workflow_eval_app.command("compare")
 def cmd_eval_compare(
     baseline: Annotated[Path, typer.Argument(help="Baseline report.json path.")],
     candidate: Annotated[Path, typer.Argument(help="Candidate report.json path.")],

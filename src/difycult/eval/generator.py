@@ -339,7 +339,7 @@ def generate_e2e_cases(
                 fixtures_skipped.append(rel)
             else:
                 fixtures_created.append(rel)
-        print(f"[eval generate] Dry run: would write {cases_added} case(s) to {target_path}")
+        print(f"[eval workflow generate] Dry run: would write {cases_added} case(s) to {target_path}")
         return {
             "testcases_path": target_path,
             "written": False,
@@ -362,12 +362,12 @@ def generate_e2e_cases(
             with open(fpath, "wb") as f:
                 f.write(content)
             fixtures_created.append(rel)
-            print(f"[eval generate] Created fixture {rel}")
+            print(f"[eval workflow generate] Created fixture {rel}")
 
     with open(target_path, "w", encoding="utf-8") as f:
         json.dump(final_doc, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    print(f"[eval generate] Wrote {cases_added} case(s) ({len(final_cases)} total) -> {target_path}")
+    print(f"[eval workflow generate] Wrote {cases_added} case(s) ({len(final_cases)} total) -> {target_path}")
 
     return {
         "testcases_path": target_path,

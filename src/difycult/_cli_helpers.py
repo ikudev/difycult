@@ -29,7 +29,8 @@ def resolve_dirs(
     dist_dir: Optional[Path] = None,
 ) -> tuple[str, str]:
     """Resolve workflow_dir and dist_dir, honoring root ctx.obj defaults across subgroups."""
-    root_obj = ctx.obj if isinstance(ctx.obj, dict) else {}
+    root_ctx = ctx.find_root()
+    root_obj = ctx.obj if isinstance(ctx.obj, dict) else (root_ctx.obj if isinstance(root_ctx.obj, dict) else {})
     wf_choice = workflow_dir or root_obj.get("workflow_dir")
     dist_choice = dist_dir or root_obj.get("dist_dir")
     resolved_wf = set_workflow_dir(str(wf_choice) if wf_choice else None)

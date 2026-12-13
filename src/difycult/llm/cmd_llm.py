@@ -1,4 +1,4 @@
-"""Typer commands for `difycult llm` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)."""
+"""Typer commands for `difycult llm` (`status`, `extract`) and `difycult eval llm` (`generate`, `run`, `analyze`, `compare`)."""
 from __future__ import annotations
 
 import json
@@ -15,7 +15,13 @@ from difycult.llm.runner import compare_llm_reports, run_llm_evals
 
 llm_app = typer.Typer(
     name="llm",
-    help="Extract LLM prompts and generate, run, analyze, and compare pydantic-evals.",
+    help="Inspect and extract Dify LLM node prompts (Google Dotprompt .prompt files).",
+    no_args_is_help=True,
+)
+
+llm_eval_app = typer.Typer(
+    name="llm",
+    help="Generate, run, analyze, and compare per-LLM-node evaluations (pydantic-evals).",
     no_args_is_help=True,
 )
 
@@ -97,7 +103,7 @@ def cmd_llm_extract(
     )
 
 
-@llm_app.command("generate")
+@llm_eval_app.command("generate")
 def cmd_llm_generate(
     ctx: typer.Context,
     node: Annotated[
@@ -123,7 +129,7 @@ def cmd_llm_generate(
     )
 
 
-@llm_app.command("run")
+@llm_eval_app.command("run")
 def cmd_llm_run(
     ctx: typer.Context,
     node: Annotated[
@@ -167,7 +173,7 @@ def cmd_llm_run(
     )
 
 
-@llm_app.command("analyze")
+@llm_eval_app.command("analyze")
 def cmd_llm_analyze(
     ctx: typer.Context,
     target: Annotated[
@@ -204,7 +210,7 @@ def cmd_llm_analyze(
     run_guarded(_run)
 
 
-@llm_app.command("compare")
+@llm_eval_app.command("compare")
 def cmd_llm_compare(
     baseline: Annotated[Path, typer.Argument(help="Baseline llm_evals report.json path.")],
     candidate: Annotated[Path, typer.Argument(help="Candidate llm_evals report.json path.")],

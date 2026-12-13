@@ -33,7 +33,7 @@ def resolve_report_path(target: Optional[str] = None, workflow_dir: Optional[str
     ]
     if not run_dirs:
         raise FileNotFoundError(
-            f"No E2E run reports found under {output_dir}. Run 'difycult eval run' first."
+            f"No E2E run reports found under {output_dir}. Run 'difycult eval workflow run' first."
         )
     return os.path.join(run_dirs[0], "report.json")
 

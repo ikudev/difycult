@@ -1,11 +1,12 @@
 ---
 name: difycult-eval
 description: >
-  Design test specifications (e2e/test_spec.md), generate E2E test cases and
-  scrubbed input fixtures (difycult eval generate), validate offline (difycult
-  eval validate), run evaluations against the live Dify Workflow API (difycult
-  eval run), analyze failures and drive the fix loop (difycult eval analyze),
-  compare runs (difycult eval compare), and compile test reports.
+  Design test specifications (e2e/test_spec.md), generate workflow E2E test cases
+  and scrubbed input fixtures (difycult eval workflow generate), validate offline
+  (difycult eval workflow validate), run evaluations against the live Dify
+  Workflow API (difycult eval workflow run), analyze failures and drive the fix
+  loop (difycult eval workflow analyze), compare runs (difycult eval workflow
+  compare), and compile test reports.
 metadata:
   author: difycult
   license: MIT
@@ -16,7 +17,7 @@ metadata:
     install: "uv tool install git+https://github.com/ikudev/difycult.git"
 ---
 
-# Evaluate a Dify workflow (`difycult eval`)
+# Evaluate a Dify workflow (`difycult eval workflow`)
 
 E2E tests run the **published** version of the workflow via `POST /v1/workflows/run`. Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
 
@@ -36,8 +37,8 @@ Write `e2e/test_spec.md` using `references/test-spec-template.md`, assigning 1-t
 Scaffold starter cases and `e2e/input/` fixtures directly from `template.yml`:
 
 ```bash
-difycult eval generate -C <dir>           # starter N-01/B-01/E-01/F-01 + sample fixtures
-difycult eval generate -C <dir> --merge   # append missing generated cases to existing file
+difycult eval workflow generate -C <dir>           # starter N-01/B-01/E-01/F-01 + sample fixtures
+difycult eval workflow generate -C <dir> --merge   # append missing generated cases to existing file
 ```
 
 Then read `references/generate-fixtures.md`, `references/dataset-schema.md`, and `references/testcases.example.json` to refine semantic inputs, branch coverage (`expect_nodes` / `expect_nodes_absent`), scrubbed `e2e/input/` files, and output matchers:
@@ -49,7 +50,7 @@ Then read `references/generate-fixtures.md`, `references/dataset-schema.md`, and
 Validate locally (zero API calls, no key needed):
 
 ```bash
-difycult eval validate -C <dir>
+difycult eval workflow validate -C <dir>
 ```
 
 ## 3. Run, analyze, and fix
@@ -59,8 +60,8 @@ Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` 
 Ask the user before running live E2E cases:
 
 ```bash
-difycult eval run -C <dir> --case N-01
-difycult eval run -C <dir>               # full suite (ask first if large)
+difycult eval workflow run -C <dir> --case N-01
+difycult eval workflow run -C <dir>               # full suite (ask first if large)
 ```
 
 Options forwarded to the runner: `--case <id>` (repeatable), `--timeout <s>` (default 600), `--testcases <path>`, `--user <id>`, `--dry-run`. Exit codes: `0` all passed, `1` failed case, `2` setup error.
@@ -68,8 +69,8 @@ Options forwarded to the runner: `--case <id>` (repeatable), `--timeout <s>` (de
 Analyze the latest (or specified) run automatically, cluster failures, and work the fix loop (`references/analyze-and-fix.md`):
 
 ```bash
-difycult eval analyze -C <dir>           # cluster latest e2e/output/run_* failures
-difycult eval analyze -C <dir> --json    # machine-readable clusters + first_failing_node
+difycult eval workflow analyze -C <dir>           # cluster latest e2e/output/run_* failures
+difycult eval workflow analyze -C <dir> --json    # machine-readable clusters + first_failing_node
 ```
 
 1. Triage each cluster (`stale_published_app`, `node_error`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
@@ -78,19 +79,19 @@ difycult eval analyze -C <dir> --json    # machine-readable clusters + first_fai
 4. Compare baseline vs candidate runs for regressions and fixes:
 
 ```bash
-difycult eval compare e2e/output/run_<a>/report.json e2e/output/run_<b>/report.json
+difycult eval workflow compare e2e/output/run_<a>/report.json e2e/output/run_<b>/report.json
 ```
 
 ## 4. Write `report.md`
 
-Compile `e2e/output/run_<timestamp>/report.md` from `difycult check` output, `report.json`, `eval analyze --json`, and `<case_id>.json` using `references/test-report-template.md`. Redact any tokens or sensitive values.
+Compile `e2e/output/run_<timestamp>/report.md` from `difycult check` output, `report.json`, `eval workflow analyze --json`, and `<case_id>.json` using `references/test-report-template.md`. Redact any tokens or sensitive values.
 
 ## References
 
 | File | Read when |
 |---|---|
 | `references/generate-fixtures.md` | Generating `e2e/testcases.json` cases and scrubbed synthetic input data in `e2e/input/` |
-| `references/analyze-and-fix.md` | Triaging `difycult eval analyze` output, diagnosing failing nodes, and running the fix/rerun loop |
+| `references/analyze-and-fix.md` | Triaging `difycult eval workflow analyze` output, diagnosing failing nodes, and running the fix/rerun loop |
 | `references/dataset-schema.md` | Writing `e2e/testcases.json` cases, `local_file` inputs, `expect_nodes`, or output matchers |
 | `references/testcases.example.json` | Starting a new `e2e/testcases.json` |
 | `references/test-spec-template.md` | Authoring `e2e/test_spec.md` |

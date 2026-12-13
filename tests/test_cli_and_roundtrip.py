@@ -134,14 +134,16 @@ class TestCliAndRoundtrip(unittest.TestCase):
             self.assertNotEqual(self.runner.invoke(app, [removed]).exit_code, 0)
         self.assertNotEqual(self.runner.invoke(app, ["import"]).exit_code, 0)
 
-        for group, subs in (
-            ("scaffold", ("create", "import", "unpack")),
-            ("test", ("run", "generate", "status", "evaluate")),
-            ("llm", ("status", "extract", "generate", "run", "analyze", "compare")),
-            ("eval", ("generate", "validate", "run", "analyze", "compare")),
-            ("sync", ("pull", "download", "upload", "unpack")),
+        for args, subs in (
+            (["scaffold"], ("create", "import", "unpack")),
+            (["test"], ("run", "generate", "status", "evaluate")),
+            (["llm"], ("status", "extract")),
+            (["eval"], ("llm", "workflow")),
+            (["eval", "llm"], ("generate", "run", "analyze", "compare")),
+            (["eval", "workflow"], ("generate", "validate", "run", "analyze", "compare")),
+            (["sync"], ("pull", "download", "upload", "unpack")),
         ):
-            sub_help = self.runner.invoke(app, [group, "--help"])
+            sub_help = self.runner.invoke(app, [*args, "--help"])
             self.assertEqual(sub_help.exit_code, 0, sub_help.output)
             for sub in subs:
                 self.assertIn(sub, sub_help.stdout)
