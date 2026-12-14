@@ -147,11 +147,15 @@ def _inspect_workflow_contract(wf_dir: str) -> Dict[str, Any]:
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
 
-    app_name = ((dsl.get("app") or {}).get("name")) or get_workflow_name(wf_dir)
-    nodes = (((dsl.get("workflow") or {}).get("graph") or {}).get("nodes")) or []
+    app_block = dsl.get("app") or {}
+    app_name = app_block.get("name") or get_workflow_name(wf_dir)
+    app_mode = str(app_block.get("mode") or "workflow").strip().lower()
+    wf_block = dsl.get("workflow") or {}
+    nodes = ((wf_block.get("graph") or {}).get("nodes")) or []
 
     start_vars: List[Dict[str, Any]] = []
     end_nodes: List[Dict[str, Any]] = []
+    answer_nodes: List[Dict[str, Any]] = []
     code_titles: List[str] = []
 
     for node in nodes:
@@ -165,16 +169,25 @@ def _inspect_workflow_contract(wf_dir: str) -> Dict[str, Any]:
                     start_vars.append(v)
         elif ntype == "end":
             end_nodes.append(node)
+        elif ntype == "answer":
+            answer_nodes.append(node)
         elif ntype == "code":
             title = data.get("title")
             if isinstance(title, str) and title.strip():
                 code_titles.append(title.strip())
 
+    file_upload_enabled = bool((((wf_block.get("features") or {}).get("file_upload") or {}).get("enabled")))
+
     return {
         "workflow_name": str(app_name),
+        "app_mode": app_mode,
+        "is_chatflow": app_mode == "advanced-chat",
         "start_vars": start_vars,
         "end_nodes": end_nodes,
+        "answer_nodes": answer_nodes,
         "code_titles": code_titles,
+        "conversation_variables": list(wf_block.get("conversation_variables") or []),
+        "file_upload_enabled": file_upload_enabled,
     }
 
 
@@ -222,97 +235,188 @@ def generate_e2e_cases(
 
     expected_outputs = _build_expected_outputs(contract["end_nodes"])
     expect_nodes = contract["code_titles"][:1] if len(contract["end_nodes"]) > 1 else contract["code_titles"]
+    is_chatflow = bool(contract.get("is_chatflow"))
 
-    # Build N-01 happy path
     happy_inputs = {
         str(v["variable"]): _sample_start_value(v, fixture_map)
         for v in contract["start_vars"]
     }
-    generated_cases: List[Dict[str, Any]] = [
-        {
-            "case_id": "N-01",
-            "description": "Happy path with valid Start inputs",
-            "inputs": happy_inputs,
-            "expected": {
-                "status": "succeeded",
-                "outputs": expected_outputs,
-            },
-            **({"expect_nodes": expect_nodes} if expect_nodes else {}),
-        }
-    ]
-
-    # Extra N-* cases for multi-option select variables (up to 3 additional options)
-    extra_idx = 2
-    for v in contract["start_vars"]:
-        if str(v.get("type") or "").strip().lower() == "select":
-            options = list(v.get("options") or [])
-            for opt in options[1:4]:
-                variant_inputs = dict(happy_inputs)
-                variant_inputs[str(v["variable"])] = opt
-                generated_cases.append(
-                    {
-                        "case_id": f"N-{extra_idx:02d}",
-                        "description": f"Select option {v['variable']}={opt!r}",
-                        "inputs": variant_inputs,
-                        "expected": {
-                            "status": "succeeded",
-                            "outputs": expected_outputs,
-                        },
-                    }
-                )
-                extra_idx += 1
-
-    # B-01 boundary case (required inputs minimal, optional omitted)
     boundary_inputs: Dict[str, Any] = {}
     for v in contract["start_vars"]:
         if v.get("required", True):
             boundary_inputs[str(v["variable"])] = _minimal_start_value(v, fixture_map)
-    generated_cases.append(
-        {
-            "case_id": "B-01",
-            "description": "Boundary: minimal required inputs and omitted optional inputs",
-            "inputs": boundary_inputs,
-            "expected": {"status": "succeeded"},
-        }
-    )
 
-    # E-01 empty / invalid input case
-    error_inputs = dict(happy_inputs)
-    first_req_text = next(
-        (
-            str(v["variable"])
-            for v in contract["start_vars"]
-            if v.get("required", True) and str(v.get("type") or "text-input").lower() in ("text-input", "paragraph", "json")
-        ),
-        None,
-    )
-    if first_req_text is not None:
-        error_inputs[first_req_text] = ""
-    else:
-        error_inputs = {}
-    generated_cases.append(
-        {
-            "case_id": "E-01",
-            "description": "Edge/error: empty required input",
-            "inputs": error_inputs,
-            "expected": {"status": "succeeded"},
-        }
-    )
+    if is_chatflow:
+        chat_expected = {"status": "succeeded", "answer": {"type": "string", "len_gte": 1}}
+        generated_cases: List[Dict[str, Any]] = [
+            {
+                "case_id": "N-01",
+                "description": "Happy path single-turn chat request",
+                "query": "Hello, please help me with a sample request.",
+                "inputs": happy_inputs,
+                "expected": dict(chat_expected),
+                **({"expect_nodes": expect_nodes} if expect_nodes else {}),
+            }
+        ]
+        extra_idx = 2
+        for v in contract["start_vars"]:
+            if str(v.get("type") or "").strip().lower() == "select":
+                options = list(v.get("options") or [])
+                for opt in options[1:4]:
+                    variant_inputs = dict(happy_inputs)
+                    variant_inputs[str(v["variable"])] = opt
+                    generated_cases.append(
+                        {
+                            "case_id": f"N-{extra_idx:02d}",
+                            "description": f"Select option {v['variable']}={opt!r}",
+                            "query": f"Sample request using {v['variable']}={opt}",
+                            "inputs": variant_inputs,
+                            "expected": dict(chat_expected),
+                        }
+                    )
+                    extra_idx += 1
 
-    # F-01 file upload case if workflow accepts files
-    if fixture_map:
         generated_cases.append(
             {
-                "case_id": "F-01",
-                "description": "File upload inputs from e2e/input/",
+                "case_id": "C-01",
+                "description": "Multi-turn conversation continuity with conversation_id chaining",
                 "inputs": dict(happy_inputs),
+                "turns": [
+                    {
+                        "query": "Turn 1: please remember the reference token ALPHA-42.",
+                        "expected": dict(chat_expected),
+                    },
+                    {
+                        "query": "Turn 2: confirm you can continue the same conversation.",
+                        "expected": dict(chat_expected),
+                    },
+                ],
+            }
+        )
+        generated_cases.append(
+            {
+                "case_id": "B-01",
+                "description": "Boundary: minimal short query and minimal required inputs",
+                "query": "hi",
+                "inputs": boundary_inputs,
+                "expected": {"status": "succeeded"},
+            }
+        )
+        error_inputs = dict(happy_inputs)
+        first_req_text = next(
+            (
+                str(v["variable"])
+                for v in contract["start_vars"]
+                if v.get("required", True)
+                and str(v.get("type") or "text-input").lower() in ("text-input", "paragraph", "json")
+            ),
+            None,
+        )
+        if first_req_text is not None:
+            error_inputs[first_req_text] = ""
+        generated_cases.append(
+            {
+                "case_id": "E-01",
+                "description": "Edge: whitespace query or empty required input",
+                "query": " ",
+                "inputs": error_inputs,
+                "expected": {"status": "succeeded"},
+            }
+        )
+        if fixture_map:
+            generated_cases.append(
+                {
+                    "case_id": "F-01",
+                    "description": "File upload inputs from e2e/input/",
+                    "query": "Analyze the attached sample file.",
+                    "inputs": dict(happy_inputs),
+                    "expected": dict(chat_expected),
+                    **({"expect_nodes": expect_nodes} if expect_nodes else {}),
+                }
+            )
+    else:
+        # Build N-01 happy path
+        generated_cases = [
+            {
+                "case_id": "N-01",
+                "description": "Happy path with valid Start inputs",
+                "inputs": happy_inputs,
                 "expected": {
                     "status": "succeeded",
                     "outputs": expected_outputs,
                 },
                 **({"expect_nodes": expect_nodes} if expect_nodes else {}),
             }
+        ]
+
+        # Extra N-* cases for multi-option select variables (up to 3 additional options)
+        extra_idx = 2
+        for v in contract["start_vars"]:
+            if str(v.get("type") or "").strip().lower() == "select":
+                options = list(v.get("options") or [])
+                for opt in options[1:4]:
+                    variant_inputs = dict(happy_inputs)
+                    variant_inputs[str(v["variable"])] = opt
+                    generated_cases.append(
+                        {
+                            "case_id": f"N-{extra_idx:02d}",
+                            "description": f"Select option {v['variable']}={opt!r}",
+                            "inputs": variant_inputs,
+                            "expected": {
+                                "status": "succeeded",
+                                "outputs": expected_outputs,
+                            },
+                        }
+                    )
+                    extra_idx += 1
+
+        # B-01 boundary case (required inputs minimal, optional omitted)
+        generated_cases.append(
+            {
+                "case_id": "B-01",
+                "description": "Boundary: minimal required inputs and omitted optional inputs",
+                "inputs": boundary_inputs,
+                "expected": {"status": "succeeded"},
+            }
         )
+
+        # E-01 empty / invalid input case
+        error_inputs = dict(happy_inputs)
+        first_req_text = next(
+            (
+                str(v["variable"])
+                for v in contract["start_vars"]
+                if v.get("required", True) and str(v.get("type") or "text-input").lower() in ("text-input", "paragraph", "json")
+            ),
+            None,
+        )
+        if first_req_text is not None:
+            error_inputs[first_req_text] = ""
+        else:
+            error_inputs = {}
+        generated_cases.append(
+            {
+                "case_id": "E-01",
+                "description": "Edge/error: empty required input",
+                "inputs": error_inputs,
+                "expected": {"status": "succeeded"},
+            }
+        )
+
+        # F-01 file upload case if workflow accepts files
+        if fixture_map:
+            generated_cases.append(
+                {
+                    "case_id": "F-01",
+                    "description": "File upload inputs from e2e/input/",
+                    "inputs": dict(happy_inputs),
+                    "expected": {
+                        "status": "succeeded",
+                        "outputs": expected_outputs,
+                    },
+                    **({"expect_nodes": expect_nodes} if expect_nodes else {}),
+                }
+            )
 
     if merge and not force and os.path.isfile(target_path):
         existing_cases = list(existing_doc.get("cases") or [])
@@ -326,6 +430,7 @@ def generate_e2e_cases(
 
     final_doc = {
         "workflow": existing_doc.get("workflow") or contract["workflow_name"],
+        **({"app_mode": "advanced-chat"} if is_chatflow else {}),
         "cases": final_cases,
     }
 

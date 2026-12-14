@@ -8,10 +8,11 @@ If `make_template.py` exists in the workflow directory, `template.yml` is **gene
 
 - `Graph(app_name=..., id_prefix=...)`: manages nodes, edges, and layout.
 - `g.code(num, title, file, [(arg, selector, type)], {output: type})`: creates a Code node pointing to `@file:nodes/<file>`.
-- `g.llm(...)`, `g.tool(...)`, `g.if_else(...)`, `g.document_extractor(...)`: node factories.
+- `g.llm(..., memory=...)`, `g.answer(num, title, answer)`, `g.assigner(num, title, items)`, `g.tool(...)`, `g.if_else(...)`, `g.document_extractor(...)`: node factories (including Chatflow `answer` / `assigner` nodes).
+- `conversation_variables(entries, namespace)` and `conv(name)`: declare `workflow.conversation_variables` and emit `{{#conversation.<name>#}}`.
 - `g.add(num, data, x, y)`: add any other node type with `data` copied from a Studio export (`load_dsl` / `load_tool_shapes`).
 - `g.connect(src, dst, handle)`: wire edges (`handle` defaults to `"source"`).
-- `ref(id, var)` and `env(NAME)`: emit `{{#<id>.<var>#}}` and `{{#env.NAME#}}` template references.
+- `ref(id, var)`, `env(NAME)`, and `conv(NAME)`: emit `{{#<id>.<var>#}}`, `{{#env.NAME#}}`, and `{{#conversation.NAME#}}` template references.
 
 ## Rules
 

@@ -160,6 +160,8 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
         dsl = yaml.safe_load(f) or {}
 
     wf = dsl.get("workflow", {})
+    app_mode = str((dsl.get("app") or {}).get("mode") or "workflow").strip().lower()
+    is_chatflow = app_mode == "advanced-chat"
     graph = wf.get("graph", {})
     nodes = graph.get("nodes", [])
     edges = graph.get("edges", [])
@@ -190,6 +192,22 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 names = {ev.get("name") for ev in wf.get("environment_variables", [])}
                 if ref_var not in names:
                     errors.append(f"{label(owner_id)} {where}: env.{ref_var} is not in environment_variables")
+            elif ref_node == "conversation":
+                if not is_chatflow:
+                    errors.append(
+                        f"{label(owner_id)} {where}: conversation.{ref_var} is only valid in Chatflow (mode: advanced-chat)"
+                    )
+                    return
+                conv_names = {
+                    str(cv.get("name"))
+                    for cv in (wf.get("conversation_variables") or [])
+                    if isinstance(cv, dict) and cv.get("name")
+                }
+                top = ref_var.split(".")[0]
+                if top not in conv_names:
+                    errors.append(
+                        f"{label(owner_id)} {where}: conversation.{ref_var} is not in conversation_variables"
+                    )
             return
         if ref_node not in by_id:
             errors.append(f"{label(owner_id)} {where}: references missing node {ref_node} (.{ref_var})")
@@ -213,6 +231,31 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
         t = data.get("type")
         if t not in ENTRY_TYPES and incoming.get(nid, 0) == 0 and not data.get("isInIteration") and not data.get("isInLoop"):
             warnings.append(f"{label(nid)} ({t}) has no incoming edge")
+
+        if t == "assigner":
+            for i, item in enumerate(data.get("items") or []):
+                if not isinstance(item, dict):
+                    continue
+                if item.get("input_type") == "variable":
+                    val = item.get("value")
+                    if isinstance(val, list) and len(val) >= 2:
+                        check_ref(nid, str(val[0]), str(val[1]), f"items[{i}].value")
+            continue
+
+        if t == "answer":
+            if app_mode == "workflow":
+                errors.append(
+                    f"{label(nid)} uses Chatflow-only 'answer' node in workflow mode; set app.mode to 'advanced-chat' or use 'end'"
+                )
+            elif not str(data.get("answer") or "").strip():
+                warnings.append(f"{label(nid)} (answer) has empty answer text")
+            continue
+
+        if t == "end" and is_chatflow:
+            errors.append(
+                f"{label(nid)} uses 'end' node in Chatflow (mode: advanced-chat); use 'answer' node(s) instead"
+            )
+            continue
 
         if t == "llm":
             pt = data.get("prompt_template")
@@ -352,6 +395,11 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 errors.append(f"{label(nid)} {os.path.basename(py_path)}:{lineno} return lacks declared outputs {sorted(missing)}")
             if extra:
                 warnings.append(f"{label(nid)} {os.path.basename(py_path)}:{lineno} returns undeclared keys {sorted(extra)}")
+
+    if is_chatflow and not any(
+        (n.get("data") or {}).get("type") == "answer" for n in nodes if isinstance(n, dict)
+    ):
+        errors.append("Chatflow (mode: advanced-chat) has no 'answer' node")
 
     for ev in wf.get("environment_variables", []):
         if ev.get("value") not in ("", None):

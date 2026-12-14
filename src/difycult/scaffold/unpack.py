@@ -169,7 +169,11 @@ def extract_prompts_in_dsl(
         rel_path = existing_map.get(nid) or f"prompts/{slug}.prompt"
         abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
         os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-        dotprompt_content = dify_llm_node_to_dotprompt(node, graph_nodes=nodes)
+        dotprompt_content = dify_llm_node_to_dotprompt(
+            node,
+            graph_nodes=nodes,
+            conversation_variables=wf.get("conversation_variables"),
+        )
         with open(abs_path, "w", encoding="utf-8") as pf:
             pf.write(dotprompt_content)
 

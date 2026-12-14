@@ -53,6 +53,14 @@
 - **`expect_nodes`**: node `title` strings that must have run and succeeded.
 - **`expect_nodes_absent`**: node `title` strings that must not have executed.
 
+## Chatflow (`app.mode: advanced-chat`) schema
+
+When `app_mode` in `testcases.json` (or `app.mode` in `template.yml`) is `"advanced-chat"`, `e2e_runner` posts to `POST /v1/chat-messages`:
+
+- **Single-turn case:** set top-level `"query": "..."` (and optional `"inputs"`, `"files"`, `"conversation_id"`).
+- **Multi-turn case:** set `"turns": [{"query": "Turn 1...", "expected": {"answer": {"contains": "..."}}}, {"query": "Turn 2...", ...}]`. `conversation_id` from turn 1 is automatically passed to turn 2+.
+- **`expected.answer`**: asserts against the streamed assistant response text using any matcher operator (`eq`, `contains`, `regex`, `type`, `len_gte`, etc.).
+
 ## Hygiene
 
 - `e2e/output/` is gitignored.

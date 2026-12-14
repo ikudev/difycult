@@ -21,6 +21,7 @@ def _do_create(
     from_file: Optional[Path],
     include_tools: bool,
     dsl_version: str,
+    mode: str,
     workflow_dir: Optional[Path],
     dist_dir: Optional[Path],
 ) -> None:
@@ -35,6 +36,7 @@ def _do_create(
                 dist_dir=resolved_dist,
                 include_tools=include_tools,
                 dsl_version=dsl_version,
+                mode=mode,
             ),
             0,
         )[1]
@@ -62,11 +64,18 @@ def cmd_create(
         str,
         typer.Option("--dsl-version", help="Dify DSL version header for a blank workflow."),
     ] = DEFAULT_DSL_VERSION,
+    mode: Annotated[
+        str,
+        typer.Option(
+            "--mode",
+            help="Blank app mode: 'workflow' (default) or 'chatflow' ('advanced-chat').",
+        ),
+    ] = "workflow",
     workflow_dir: WorkflowDirOpt = None,
     dist_dir: DistDirOpt = None,
 ) -> None:
-    """Create a blank workflow directory or scaffold one from a DSL/.ifpkg file."""
-    _do_create(ctx, directory, from_file, include_tools, dsl_version, workflow_dir, dist_dir)
+    """Create a blank workflow or chatflow directory, or scaffold from a DSL/.ifpkg file."""
+    _do_create(ctx, directory, from_file, include_tools, dsl_version, mode, workflow_dir, dist_dir)
 
 
 scaffold_app.command("create")(cmd_create)
@@ -94,7 +103,7 @@ def cmd_scaffold_import(
     dist_dir: DistDirOpt = None,
 ) -> None:
     """Import an exported Dify DSL (.yml/.yaml) or .ifpkg archive into a workflow directory."""
-    _do_create(ctx, directory, file, include_tools, DEFAULT_DSL_VERSION, workflow_dir, dist_dir)
+    _do_create(ctx, directory, file, include_tools, DEFAULT_DSL_VERSION, "workflow", workflow_dir, dist_dir)
 
 
 @scaffold_app.command("unpack")

@@ -92,7 +92,17 @@ def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]
 
     stale_hit = next((f for f in failures if "did not run" in f), None)
     branch_hit = next((f for f in failures if "ran but should not have" in f), None)
-    output_hit = next((f for f in failures if f.startswith("outputs.")), None)
+    output_hit = next(
+        (
+            f
+            for f in failures
+            if f.startswith("outputs.")
+            or f.startswith("answer:")
+            or "] answer:" in f
+            or "] outputs." in f
+        ),
+        None,
+    )
 
     if stale_hit:
         category = "stale_published_app"

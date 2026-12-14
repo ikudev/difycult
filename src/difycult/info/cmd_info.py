@@ -21,6 +21,8 @@ from difycult.test.runner import inspect_code_nodes
 _ENV_STATUS_KEYS = (
     "DIFY_BASE_URL",
     "DIFY_WORKFLOW_API_KEY",
+    "DIFY_CHATFLOW_API_KEY",
+    "DIFY_APP_API_KEY",
     "DIFY_CONSOLE_API_URL",
     "DIFY_CONSOLE_TOKEN",
     "DIFY_APP_ID",
@@ -53,13 +55,18 @@ def _compute_env_readiness(wf_dir: Path) -> dict[str, Any]:
     merged.update(cwd_env)
     merged.update(wf_env)
     for key in _ENV_STATUS_KEYS:
-        if key in os.environ:
+        if os.environ.get(key, "").strip():
             merged[key] = os.environ[key]
 
     keys_present = {key: bool(merged.get(key, "").strip()) for key in _ENV_STATUS_KEYS}
+    has_app_api_key = (
+        keys_present["DIFY_WORKFLOW_API_KEY"]
+        or keys_present["DIFY_CHATFLOW_API_KEY"]
+        or keys_present["DIFY_APP_API_KEY"]
+    )
     return {
         "env_file_exists": (wf_dir / ".env").is_file(),
-        "workflow_api_ready": keys_present["DIFY_BASE_URL"] and keys_present["DIFY_WORKFLOW_API_KEY"],
+        "workflow_api_ready": keys_present["DIFY_BASE_URL"] and has_app_api_key,
         "console_api_ready": (
             keys_present["DIFY_CONSOLE_API_URL"]
             and keys_present["DIFY_CONSOLE_TOKEN"]
@@ -147,6 +154,9 @@ def collect_info(
         code_nodes = [
             n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "code"
         ]
+        answer_nodes = [
+            n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "answer"
+        ]
         start_inputs: list[str] = []
         end_outputs: list[str] = []
         for n in nodes:
@@ -168,17 +178,26 @@ def collect_info(
             for ev in (wf_block.get("environment_variables") or [])
             if isinstance(ev, dict) and ev.get("name")
         ]
+        conv_names = [
+            str(cv["name"])
+            for cv in (wf_block.get("conversation_variables") or [])
+            if isinstance(cv, dict) and cv.get("name")
+        ]
+        app_mode = app_block.get("mode")
 
         payload.update(
             {
                 "app_name": app_block.get("name"),
-                "app_mode": app_block.get("mode"),
+                "app_mode": app_mode,
+                "is_chatflow": str(app_mode or "").strip().lower() == "advanced-chat",
                 "dsl_version": doc.get("version"),
                 "node_count": len(nodes),
                 "code_node_count": len(code_nodes),
+                "answer_node_count": len(answer_nodes),
                 "start_inputs": start_inputs,
                 "end_outputs": end_outputs,
                 "environment_variables": env_names,
+                "conversation_variables": conv_names,
             }
         )
 
@@ -227,9 +246,18 @@ def _print_info_human(info: dict[str, Any]) -> None:
         typer.echo(f"  App name / mode:  {info.get('app_name') or info['workflow_name']} ({info.get('app_mode') or 'unknown'})")
         typer.echo(f"  DSL version:      {info.get('dsl_version') or 'unknown'}")
         typer.echo(f"  Authoring mode:   {info.get('authoring_mode')}")
+        is_chatflow = bool(info.get("is_chatflow"))
         typer.echo(f"  Nodes / Code:     {info.get('node_count', 0)} total, {info.get('code_node_count', 0)} code")
+        if is_chatflow:
+            typer.echo(f"  Answer nodes:     {info.get('answer_node_count', 0)}")
         typer.echo(f"  Start inputs:     {', '.join(info.get('start_inputs') or []) or '(none)'}")
-        typer.echo(f"  End outputs:      {', '.join(info.get('end_outputs') or []) or '(none)'}")
+        if is_chatflow:
+            typer.echo(
+                f"  Conversation vars:{' ' if info.get('conversation_variables') else ' '}"
+                f"{', '.join(info.get('conversation_variables') or []) or '(none)'}"
+            )
+        else:
+            typer.echo(f"  End outputs:      {', '.join(info.get('end_outputs') or []) or '(none)'}")
         typer.echo(f"  Env variables:    {', '.join(info.get('environment_variables') or []) or '(none)'}")
         typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
         tc_count = info.get("testcase_count")
@@ -249,8 +277,9 @@ def _print_info_human(info: dict[str, Any]) -> None:
         )
 
         env_ready = info.get("env_readiness") or {}
+        api_label = "Chatflow API:    " if info.get("is_chatflow") else "Workflow API:    "
         typer.echo("\nAPI Readiness (.env / shell):")
-        typer.echo(f"  Workflow API:     {'ready' if env_ready.get('workflow_api_ready') else 'not configured'}")
+        typer.echo(f"  {api_label} {'ready' if env_ready.get('workflow_api_ready') else 'not configured'}")
         typer.echo(f"  Console API:      {'ready' if env_ready.get('console_api_ready') else 'not configured'}")
 
     skills = info.get("installed_skills") or []

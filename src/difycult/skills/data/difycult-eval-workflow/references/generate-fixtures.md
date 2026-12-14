@@ -4,9 +4,9 @@
 
 Run `difycult e2e generate -C <dir>` (or `--dry-run` to preview, `--merge` to preserve hand-written cases):
 
-- Reads `template.yml` (`start` variables, `select` options, `max_length`, `allowed_file_types`, `allowed_file_extensions`, and `end` outputs).
+- Reads `template.yml` (`app.mode`, `start` variables, `select` options, `max_length`, `allowed_file_types`, `allowed_file_extensions`, `conversation_variables`, and `end`/`answer` nodes).
 - Creates minimal valid placeholder fixtures in `e2e/input/` for `file` and `file-list` variables.
-- Generates baseline cases (`N-01`, `select` variants `N-02`+, `B-01`, `E-01`, and `F-01` when files exist).
+- Generates baseline cases (`N-01`, `select` variants `N-02`+, multi-turn `C-01` for Chatflows, `B-01`, `E-01`, and `F-01` when files exist).
 
 Treat generated cases as a **structural starter**, then tailor inputs, matchers, and `expect_nodes` / `expect_nodes_absent` to match `e2e/test_spec.md`.
 

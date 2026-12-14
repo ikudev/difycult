@@ -17,16 +17,16 @@ metadata:
     install: "uv tool install git+https://github.com/ikudev/difycult.git"
 ---
 
-# Evaluate a Dify workflow (`difycult e2e`)
+# Evaluate a Dify workflow or Chatflow (`difycult e2e`)
 
-E2E tests run the **published** version of the workflow via `POST /v1/workflows/run`. Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
+E2E tests run the **published** app via `POST /v1/workflows/run` (for `app.mode: workflow`) or `POST /v1/chat-messages` (for Chatflows `app.mode: advanced-chat`, supporting single-turn `query` and multi-turn `turns` with automatic `conversation_id` chaining). Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
 
-## 1. Analyze workflow contract & design `e2e/test_spec.md`
+## 1. Analyze workflow / Chatflow contract & design `e2e/test_spec.md`
 
 Inspect `template.yml` and `nodes/*.py` end-to-end:
 
-1. **Start inputs (`type: start`)**: variable names, types (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, `allowed_file_types`, `allowed_file_extensions`, and `sys.*` references.
-2. **End outputs (`type: end`)**: inspect every `end` node (including error branches) and trace each `value_selector`.
+1. **App mode & Start (`type: start`)**: check `app.mode` (`workflow` vs `advanced-chat`), variable names, types (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, `allowed_file_types`, `allowed_file_extensions`, and `sys.query` / `sys.*` references.
+2. **Outputs (`type: end` or `type: answer`)**: inspect `end` outputs (workflows) or `answer` nodes and `conversation_variables` / `assigner` nodes (Chatflows).
 3. **Branches & error paths**: inspect `if-else`, `question-classifier`, `error_strategy`, `iteration`/`loop`, and early returns in `nodes/*.py`.
 4. **Side effects & env vars**: identify HTTP Request / external tool calls so test data avoids mutating production systems.
 

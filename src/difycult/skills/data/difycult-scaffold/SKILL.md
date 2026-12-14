@@ -24,10 +24,11 @@ Goal: end with a clean workflow directory (`./` or `-C <dir>`) holding `template
 
 Check `difycult info` if working in an existing directory (`Console API: ready | not configured`).
 
-**A. Blank workflow (`Start -> Main Code -> End`):**
+**A. Blank workflow or Chatflow:**
 
 ```bash
-difycult create my-wf               # or `difycult scaffold create .` in an existing dir
+difycult create my-wf                   # workflow: Start -> Main Code -> End
+difycult create my-chat --mode chatflow # chatflow (advanced-chat): Start -> Main Code -> Answer
 ```
 
 **B. From an exported Studio file (`.yml`/`.yaml` DSL or `.ifpkg` App Package):**

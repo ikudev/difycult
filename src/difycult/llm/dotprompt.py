@@ -194,19 +194,46 @@ def dotprompt_model_to_dify(
     return out
 
 
+def _picoschema_from_value_type(value_type: str) -> str:
+    otype = (value_type or "").strip().lower()
+    if otype == "number":
+        return "number"
+    if otype == "boolean":
+        return "boolean"
+    if otype == "object":
+        return "object"
+    if otype == "array[string]":
+        return "string[]"
+    if otype == "array[number]":
+        return "number[]"
+    if otype == "array[object]":
+        return "object[]"
+    if otype.startswith("array"):
+        return "any[]"
+    return "string"
+
+
 def _infer_picoschema_type_for_selector(
     root: str,
     var: str,
     nodes_by_id: Dict[str, Dict[str, Any]],
     context_cfg: Any,
+    conv_vars_by_name: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> str:
-    """Infer a concise Picoschema type string from upstream Dify node metadata."""
+    """Infer a concise Picoschema type string from upstream Dify node or conversation_variables metadata."""
     if root == "context" and var == "context" and isinstance(context_cfg, dict):
         sel = context_cfg.get("variable_selector")
         if isinstance(sel, list) and len(sel) >= 2:
             root, var = str(sel[0]), str(sel[1])
         else:
             return "string"
+
+    if root == "conversation":
+        top = var.split(".")[0]
+        cv = (conv_vars_by_name or {}).get(top)
+        if isinstance(cv, dict):
+            return _picoschema_from_value_type(str(cv.get("value_type") or ""))
+        return "string"
 
     node = nodes_by_id.get(root)
     if not isinstance(node, dict):
@@ -231,21 +258,7 @@ def _infer_picoschema_type_for_selector(
         outputs = data.get("outputs") or {}
         top = var.split(".")[0]
         if isinstance(outputs, dict) and isinstance(outputs.get(top), dict):
-            otype = str(outputs[top].get("type") or "").lower()
-            if otype == "number":
-                return "number"
-            if otype == "boolean":
-                return "boolean"
-            if otype == "object":
-                return "object"
-            if otype == "array[string]":
-                return "string[]"
-            if otype == "array[number]":
-                return "number[]"
-            if otype == "array[object]":
-                return "object[]"
-            if otype.startswith("array"):
-                return "any[]"
+            return _picoschema_from_value_type(str(outputs[top].get("type") or ""))
     return "string"
 
 
@@ -288,6 +301,7 @@ def _dotprompt_role_to_dify(role: str) -> str:
 def dify_llm_node_to_dotprompt(
     node: Dict[str, Any],
     graph_nodes: Optional[List[Dict[str, Any]]] = None,
+    conversation_variables: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     """Serialize a Dify LLM node (prompt messages, model, config, structured_output) to `.prompt` format."""
     data = node.get("data") or {}
@@ -296,6 +310,11 @@ def dify_llm_node_to_dotprompt(
     raw_messages = [pt] if isinstance(pt, dict) else (pt if isinstance(pt, list) else [])
 
     nodes_by_id = {str(n.get("id", "")): n for n in (graph_nodes or []) if isinstance(n, dict)}
+    conv_vars_by_name = {
+        str(cv.get("name")): cv
+        for cv in (conversation_variables or [])
+        if isinstance(cv, dict) and cv.get("name")
+    }
 
     # Collect unique {{#...#}} tokens in order of appearance
     raw_refs: list[tuple[str, str, str]] = []  # (token, root, var)
@@ -338,7 +357,13 @@ def dify_llm_node_to_dotprompt(
         token_replacements[token] = f"{{{{{alias}}}}}"
         selector = "context" if (root == "context" and var == "context") else f"{root}.{var}"
         dify_inputs[alias] = selector
-        input_schema[alias] = _infer_picoschema_type_for_selector(root, var, nodes_by_id, context_cfg)
+        input_schema[alias] = _infer_picoschema_type_for_selector(
+            root,
+            var,
+            nodes_by_id,
+            context_cfg,
+            conv_vars_by_name=conv_vars_by_name,
+        )
 
     model_cfg = data.get("model") if isinstance(data.get("model"), dict) else {}
     frontmatter: Dict[str, Any] = {}

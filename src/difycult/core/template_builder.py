@@ -26,7 +26,7 @@ import argparse
 import copy
 import json
 import os
-from typing import Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import yaml
 
@@ -48,6 +48,11 @@ def ref(node_id: str, var: str) -> str:
 def env(name: str) -> str:
     """Text reference to a workflow environment variable."""
     return "{{#env." + name + "#}}"
+
+
+def conv(name: str) -> str:
+    """Text reference to a Chatflow conversation variable."""
+    return "{{#conversation." + name + "#}}"
 
 
 def inline_schema(schema: dict) -> dict:
@@ -113,6 +118,38 @@ def env_variables(entries: Iterable[tuple], namespace: str, values: Optional[dic
         }
         for name, desc in entries
     ]
+
+
+def conversation_variables(entries: Iterable[tuple], namespace: str) -> list:
+    """Chatflow ``workflow.conversation_variables`` entries with stable ids.
+
+    Each entry is ``(name, value_type, default_value)`` or
+    ``(name, value_type, default_value, description)``.
+    """
+    import uuid
+
+    out = []
+    for entry in entries:
+        if len(entry) == 4:
+            name, vtype, default_val, desc = entry
+        elif len(entry) == 3:
+            name, vtype, default_val = entry
+            desc = ""
+        else:
+            raise ValueError(
+                "conversation_variables entries must be (name, value_type, default[, description])"
+            )
+        out.append(
+            {
+                "description": desc,
+                "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{namespace}/conversation/{name}")),
+                "name": name,
+                "selector": ["conversation", name],
+                "value": default_val,
+                "value_type": vtype,
+            }
+        )
+    return out
 
 
 # --------------------------------------------------------------------------- graph
@@ -257,12 +294,13 @@ class Graph:
 
     def llm(self, num, title: str, system_text: str = "", user_text: str = "", x: float = 0, y: float = 0,
             parent_id: Optional[str] = None, schema: Optional[dict] = None, vision_selector: Optional[list] = None,
-            model: Optional[dict] = None, prompt_file: Optional[str] = None) -> str:
+            model: Optional[dict] = None, prompt_file: Optional[str] = None,
+            memory: Optional[dict] = None) -> str:
         """LLM node (Dotprompt file or system + user prompt). On error it continues with '{}' (schema) or ''.
 
         prompt_file: optional slug or path (e.g. 'l1_summarize' -> '@file:prompts/l1_summarize.prompt').
         schema: enables structured output. vision_selector: file selector to send as images.
-        model: overrides the Graph's default model.
+        model: overrides the Graph's default model. memory: Chatflow conversation memory config.
         """
         model = model or self.model
         if model is None:
@@ -273,8 +311,8 @@ class Graph:
             if raw_pf.startswith("@file:"):
                 prompt_template: Any = raw_pf
             elif "/" in raw_pf or raw_pf.endswith(".prompt"):
-                ref = raw_pf if raw_pf.startswith("prompts/") else f"prompts/{raw_pf}"
-                prompt_template = f"@file:{ref}"
+                ref_path = raw_pf if raw_pf.startswith("prompts/") else f"prompts/{raw_pf}"
+                prompt_template = f"@file:{ref_path}"
             else:
                 prompt_template = f"@file:prompts/{raw_pf}.prompt"
         else:
@@ -294,6 +332,8 @@ class Graph:
         if schema is not None:
             data["structured_output"] = {"schema": schema}
             data["structured_output_enabled"] = True
+        if memory is not None:
+            data["memory"] = memory
         data.update({
             "title": title,
             "type": "llm",
@@ -304,6 +344,59 @@ class Graph:
             },
         })
         return self.add(num, data, x, y, height=130, parent_id=parent_id)
+
+    def answer(self, num, title: str, answer: str, x: float = 0, y: float = 0,
+               parent_id: Optional[str] = None, variables: Optional[list] = None) -> str:
+        """Chatflow Answer node (for `app.mode: advanced-chat`)."""
+        data = {
+            "answer": answer,
+            "desc": "",
+            "selected": False,
+            "title": title,
+            "type": "answer",
+            "variables": list(variables) if variables is not None else [],
+        }
+        return self.add(num, data, x, y, height=103, parent_id=parent_id)
+
+    def assigner(self, num, title: str, items: list, x: float = 0, y: float = 0,
+                 parent_id: Optional[str] = None, version: str = "2") -> str:
+        """Chatflow Variable Assigner node (`type: assigner`, v2 items schema).
+
+        Each element in `items` may be a raw dict or a tuple `(target, source[, operation])`
+        where `target` string `'var'` normalizes to `['conversation', 'var']` and `source` list
+        maps to `input_type='variable'` (non-list -> `'constant'`).
+        """
+        normalized_items = []
+        for item in items:
+            if isinstance(item, dict):
+                normalized_items.append(dict(item))
+            elif isinstance(item, (tuple, list)) and len(item) in (2, 3):
+                target = item[0]
+                source = item[1]
+                operation = item[2] if len(item) == 3 else "over-write"
+                target_sel = ["conversation", str(target)] if isinstance(target, str) else list(target)
+                is_var = isinstance(source, list)
+                normalized_items.append(
+                    {
+                        "input_type": "variable" if is_var else "constant",
+                        "operation": operation,
+                        "value": source,
+                        "variable_selector": target_sel,
+                    }
+                )
+            else:
+                raise ValueError(
+                    "assigner items must be dicts or (target, source[, operation]) tuples"
+                )
+        data = {
+            "desc": "",
+            "items": normalized_items,
+            "selected": False,
+            "title": title,
+            "type": "assigner",
+            "version": str(version),
+        }
+        return self.add(num, data, x, y, height=90, parent_id=parent_id)
 
 
 # --------------------------------------------------------------------------- layout

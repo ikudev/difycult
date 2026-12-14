@@ -3,7 +3,10 @@
 ## Structure
 
 ```yaml
+app:
+  mode: workflow           # or 'advanced-chat' for Chatflows
 workflow:
+  conversation_variables:  # Chatflow only: [{id, name, value, value_type, selector: [conversation, NAME], description}]
   environment_variables:   # [{name, value: '', value_type: secret|string|number, selector: [env, NAME], id, description}]
   graph:
     nodes:                 # [{id, type: custom, data: {type, title, ...}, position, width, height, ...}]
@@ -12,7 +15,7 @@ workflow:
 
 - **Node `id`**: a unique string, conventionally a 13-digit millisecond timestamp such as `'1733040000001'`. **Never change an existing id.** References point at ids, and `difycult scaffold unpack` maps node files by id.
 - **Edges**: `id` is `<source>-<sourceHandle>-<target>-target`. `sourceHandle` is `source` for ordinary nodes. An `if-else` node uses the case's `case_id` (often `'true'`) for each case and `'false'` for the else branch; a `question-classifier` uses the class id. Set `data.sourceType` and `data.targetType` to the two nodes' `data.type`.
-- **References**: in structured fields, `value_selector: [<node id>, <output>]`. Inside text (prompts, templates, HTTP bodies), `{{#<node id>.<output>#}}`. System values use `sys` (`[sys, files]`, `{{#sys.user_id#}}`), and environment variables use `env` (`[env, NAME]`, `{{#env.NAME#}}`).
+- **References**: in structured fields, `value_selector: [<node id>, <output>]`. Inside text (prompts, templates, Answer text, HTTP bodies), `{{#<node id>.<output>#}}`. System values use `sys` (`[sys, query]`, `[sys, files]`, `{{#sys.user_id#}}`), environment variables use `env` (`[env, NAME]`, `{{#env.NAME#}}`), and Chatflow session state uses `conversation` (`[conversation, NAME]`, `{{#conversation.NAME#}}`).
 - **Outputs you can reference**:
   - `start`: its `variables`.
   - `code`: its `outputs` keys.
@@ -59,6 +62,8 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - edges to missing nodes;
 - references to missing nodes, or to outputs that a Code, Start, HTTP, or Template node doesn't declare;
 - `env.X` references not in `environment_variables`;
+- `conversation.X` references missing from `workflow.conversation_variables` or used in non-chatflow `workflow` mode;
+- Chatflow/Workflow mode mismatches (`end` node or missing `answer` node in `advanced-chat`, or `answer` node in `workflow`);
 - missing `@file` target (`nodes/*.py` or `prompts/<slug>.prompt`);
 - invalid Dotprompt frontmatter/Handlebars, raw `{{#...#}}` in `.prompt` body, or unmapped `dify.inputs` / `{{@env.NAME}}` references in `prompts/*.prompt`;
 - Code nodes generating/passing prompt outputs (`prompt`, `system_prompt`, `user_prompt`, etc.), generating entire `system` messages, or acting as instructionless pass-throughs into LLM nodes;
