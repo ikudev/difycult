@@ -11,7 +11,7 @@ import yaml
 from dotpromptz import DataArgument, Dotprompt, ParsedPrompt, PromptMetadata, TextPart
 from dotpromptz._errors import DotpromptError, FrontmatterError
 
-from difycult.core.config import BlockDumper
+from difycult.core.config import BlockDumper, extract_user_input_form_vars
 
 _T = TypeVar("_T")
 
@@ -735,13 +735,151 @@ def compile_dotprompt_into_dify_node(
     return parsed_info
 
 
+def dify_model_config_to_dotprompt(
+    model_config: Dict[str, Any],
+    *,
+    app_mode: str = "chat",
+) -> str:
+    """Serialize a Dify `model_config` block (`chat`, `agent-chat`, `completion`) to `.prompt` format."""
+    mc = model_config if isinstance(model_config, dict) else {}
+    raw_pre_prompt = str(mc.get("pre_prompt") or "")
+    converted_text = raw_pre_prompt
+    dify_inputs: Dict[str, str] = {}
+
+    if "{{#context#}}" in converted_text:
+        converted_text = converted_text.replace("{{#context#}}", "{{context}}")
+        dify_inputs["context"] = "context"
+
+    form_vars = extract_user_input_form_vars(mc)
+    input_schema: Dict[str, str] = {}
+    input_defaults: Dict[str, Any] = {}
+
+    for v in form_vars:
+        name = str(v.get("variable") or "").strip()
+        if not name:
+            continue
+        vtype = str(v.get("type") or "text-input").strip().lower()
+        if vtype == "number":
+            input_schema[name] = "number"
+        elif vtype == "checkbox":
+            input_schema[name] = "boolean"
+        elif vtype.startswith("array"):
+            input_schema[name] = "any[]"
+        elif vtype == "object":
+            input_schema[name] = "object"
+        else:
+            input_schema[name] = "string"
+        default_val = v.get("default")
+        if default_val not in (None, ""):
+            input_defaults[name] = default_val
+
+    template_vars, _, _ = extract_template_vars_and_env(converted_text)
+    for tvar in template_vars:
+        if tvar == "context" and dify_inputs.get("context") == "context":
+            input_schema.setdefault("context", "string")
+        else:
+            input_schema.setdefault(tvar, "string")
+
+    model_cfg = mc.get("model") if isinstance(mc.get("model"), dict) else {}
+    frontmatter: Dict[str, Any] = {}
+
+    dp_model = dify_model_to_dotprompt(model_cfg)
+    if dp_model:
+        frontmatter["model"] = dp_model
+
+    comp_params = model_cfg.get("completion_params")
+    if isinstance(comp_params, dict) and comp_params:
+        frontmatter["config"] = dict(comp_params)
+
+    if input_schema or input_defaults:
+        input_fm: Dict[str, Any] = {}
+        if input_schema:
+            input_fm["schema"] = input_schema
+        if input_defaults:
+            input_fm["default"] = input_defaults
+        frontmatter["input"] = input_fm
+
+    dify_mode = model_cfg.get("mode")
+    frontmatter["dify.mode"] = str(dify_mode) if dify_mode else "chat"
+    provider = model_cfg.get("provider")
+    if provider:
+        frontmatter["dify.provider"] = str(provider)
+    frontmatter["dify.app_mode"] = str(app_mode or "chat")
+    if dify_inputs:
+        frontmatter["dify.inputs"] = dify_inputs
+
+    clean_body = converted_text.rstrip("\n")
+    if str(app_mode or "").strip().lower() in ("chat", "agent-chat"):
+        body = f'{{{{role "system"}}}}\n{clean_body}' if clean_body else '{{role "system"}}'
+    else:
+        body = clean_body
+
+    fm_yaml = yaml.dump(
+        frontmatter,
+        Dumper=BlockDumper,
+        allow_unicode=True,
+        sort_keys=False,
+        width=120,
+    ).rstrip("\n")
+    if body:
+        return f"---\n{fm_yaml}\n---\n{body}\n"
+    return f"---\n{fm_yaml}\n---\n"
+
+
+def compile_dotprompt_into_model_config(
+    prompt_path: str,
+    model_config: Dict[str, Any],
+    *,
+    info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compile a `.prompt` file back into Dify `model_config.pre_prompt` and sync `model_config.model`."""
+    parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
+    source = parsed_info["source"]
+    dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
+    env_vars: List[str] = parsed_info["env_vars"]
+    input_schema = parsed_info.get("input_schema") or {}
+    schema_props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
+
+    input_tokens: Dict[str, str] = {}
+    for k in list(dify_inputs.keys()) + list(parsed_info["template_vars"]) + list(schema_props.keys()):
+        if k in input_tokens:
+            continue
+        if dify_inputs.get(k) == "context":
+            input_tokens[k] = "{{#context#}}"
+        else:
+            input_tokens[k] = f"{{{{{k}}}}}"
+
+    env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in env_vars}
+    rendered = _run_async(
+        Dotprompt().render(
+            source,
+            DataArgument(input=input_tokens, context={"env": env_tokens}),
+        )
+    )
+    messages = _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+    combined_text = "\n\n".join(m["text"] for m in messages if m["text"] is not None)
+    model_config["pre_prompt"] = combined_text
+
+    existing_model = model_config.get("model") if isinstance(model_config.get("model"), dict) else {}
+    model_config["model"] = dotprompt_model_to_dify(
+        parsed_info.get("model"),
+        existing_model,
+        dify_provider=parsed_info.get("dify_provider"),
+        dify_mode=parsed_info.get("dify_mode"),
+        dp_config=parsed_info.get("config"),
+    )
+    return parsed_info
+
+
 __all__ = [
     "DIFY_TEMPLATE_REF",
     "DotpromptError",
     "ENV_CONTEXT_REF",
     "FrontmatterError",
     "compile_dotprompt_into_dify_node",
+    "compile_dotprompt_into_model_config",
     "dify_llm_node_to_dotprompt",
+    "dify_model_config_to_dotprompt",
     "dify_model_to_dotprompt",
     "dotprompt_model_to_dify",
     "dotprompt_model_to_pydantic",

@@ -14,7 +14,14 @@ import difycult as _pkg
 from difycult import __version__
 from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
 from difycult._skills_check import discover_installed_skills, find_parent_workspace_skills
-from difycult.core.config import get_workflow_dir, get_workflow_name, resolve_dist_dir
+from difycult.core.config import (
+    CHAT_API_MODES,
+    extract_user_input_form_vars,
+    get_workflow_dir,
+    get_workflow_name,
+    is_model_config_dsl,
+    resolve_dist_dir,
+)
 from difycult.llm.prompts import inspect_llm_nodes
 from difycult.test.runner import inspect_code_nodes
 
@@ -22,6 +29,9 @@ _ENV_STATUS_KEYS = (
     "DIFY_BASE_URL",
     "DIFY_WORKFLOW_API_KEY",
     "DIFY_CHATFLOW_API_KEY",
+    "DIFY_CHAT_API_KEY",
+    "DIFY_AGENT_API_KEY",
+    "DIFY_COMPLETION_API_KEY",
     "DIFY_APP_API_KEY",
     "DIFY_CONSOLE_API_URL",
     "DIFY_CONSOLE_TOKEN",
@@ -59,10 +69,16 @@ def _compute_env_readiness(wf_dir: Path) -> dict[str, Any]:
             merged[key] = os.environ[key]
 
     keys_present = {key: bool(merged.get(key, "").strip()) for key in _ENV_STATUS_KEYS}
-    has_app_api_key = (
-        keys_present["DIFY_WORKFLOW_API_KEY"]
-        or keys_present["DIFY_CHATFLOW_API_KEY"]
-        or keys_present["DIFY_APP_API_KEY"]
+    has_app_api_key = any(
+        keys_present[k]
+        for k in (
+            "DIFY_WORKFLOW_API_KEY",
+            "DIFY_CHATFLOW_API_KEY",
+            "DIFY_CHAT_API_KEY",
+            "DIFY_AGENT_API_KEY",
+            "DIFY_COMPLETION_API_KEY",
+            "DIFY_APP_API_KEY",
+        )
     )
     return {
         "env_file_exists": (wf_dir / ".env").is_file(),
@@ -147,59 +163,96 @@ def collect_info(
 
     if isinstance(doc, dict):
         app_block = doc.get("app") if isinstance(doc.get("app"), dict) else {}
-        wf_block = doc.get("workflow") if isinstance(doc.get("workflow"), dict) else {}
-        graph_block = wf_block.get("graph") if isinstance(wf_block.get("graph"), dict) else {}
-        nodes = graph_block.get("nodes") if isinstance(graph_block.get("nodes"), list) else []
-
-        code_nodes = [
-            n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "code"
-        ]
-        answer_nodes = [
-            n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "answer"
-        ]
-        start_inputs: list[str] = []
-        end_outputs: list[str] = []
-        for n in nodes:
-            if not isinstance(n, dict):
-                continue
-            data = n.get("data") if isinstance(n.get("data"), dict) else {}
-            ntype = data.get("type")
-            if ntype == "start":
-                for v in data.get("variables") or []:
-                    if isinstance(v, dict) and v.get("variable"):
-                        start_inputs.append(str(v["variable"]))
-            elif ntype == "end":
-                for o in data.get("outputs") or []:
-                    if isinstance(o, dict) and o.get("variable"):
-                        end_outputs.append(str(o["variable"]))
-
-        env_names = [
-            str(ev["name"])
-            for ev in (wf_block.get("environment_variables") or [])
-            if isinstance(ev, dict) and ev.get("name")
-        ]
-        conv_names = [
-            str(cv["name"])
-            for cv in (wf_block.get("conversation_variables") or [])
-            if isinstance(cv, dict) and cv.get("name")
-        ]
         app_mode = app_block.get("mode")
+        app_mode_norm = str(app_mode or "").strip().lower()
 
-        payload.update(
-            {
-                "app_name": app_block.get("name"),
-                "app_mode": app_mode,
-                "is_chatflow": str(app_mode or "").strip().lower() == "advanced-chat",
-                "dsl_version": doc.get("version"),
-                "node_count": len(nodes),
-                "code_node_count": len(code_nodes),
-                "answer_node_count": len(answer_nodes),
-                "start_inputs": start_inputs,
-                "end_outputs": end_outputs,
-                "environment_variables": env_names,
-                "conversation_variables": conv_names,
-            }
-        )
+        if is_model_config_dsl(doc):
+            mc = doc.get("model_config") if isinstance(doc.get("model_config"), dict) else {}
+            form_vars = extract_user_input_form_vars(mc)
+            start_inputs = [str(v["variable"]) for v in form_vars if v.get("variable")]
+            model_cfg = mc.get("model") if isinstance(mc.get("model"), dict) else {}
+            model_name = ":".join(
+                p for p in (str(model_cfg.get("provider") or "").strip(), str(model_cfg.get("name") or "").strip()) if p
+            )
+            agent_cfg = mc.get("agent_mode") if isinstance(mc.get("agent_mode"), dict) else {}
+            agent_tools = agent_cfg.get("tools") if isinstance(agent_cfg.get("tools"), list) else []
+            enabled_tools = [t for t in agent_tools if isinstance(t, dict) and t.get("enabled", True)]
+
+            payload.update(
+                {
+                    "app_name": app_block.get("name"),
+                    "app_mode": app_mode,
+                    "is_chatflow": False,
+                    "is_model_config": True,
+                    "is_chat_api": app_mode_norm in CHAT_API_MODES,
+                    "model_name": model_name or None,
+                    "agent_strategy": agent_cfg.get("strategy") if app_mode_norm == "agent-chat" else None,
+                    "agent_tool_count": len(enabled_tools) if app_mode_norm == "agent-chat" else 0,
+                    "dsl_version": doc.get("version"),
+                    "node_count": 0,
+                    "code_node_count": 0,
+                    "answer_node_count": 0,
+                    "start_inputs": start_inputs,
+                    "end_outputs": [],
+                    "environment_variables": [],
+                    "conversation_variables": [],
+                }
+            )
+        else:
+            wf_block = doc.get("workflow") if isinstance(doc.get("workflow"), dict) else {}
+            graph_block = wf_block.get("graph") if isinstance(wf_block.get("graph"), dict) else {}
+            nodes = graph_block.get("nodes") if isinstance(graph_block.get("nodes"), list) else []
+
+            code_nodes = [
+                n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "code"
+            ]
+            answer_nodes = [
+                n for n in nodes if isinstance(n, dict) and (n.get("data") or {}).get("type") == "answer"
+            ]
+            start_inputs = []
+            end_outputs = []
+            for n in nodes:
+                if not isinstance(n, dict):
+                    continue
+                data = n.get("data") if isinstance(n.get("data"), dict) else {}
+                ntype = data.get("type")
+                if ntype == "start":
+                    for v in data.get("variables") or []:
+                        if isinstance(v, dict) and v.get("variable"):
+                            start_inputs.append(str(v["variable"]))
+                elif ntype == "end":
+                    for o in data.get("outputs") or []:
+                        if isinstance(o, dict) and o.get("variable"):
+                            end_outputs.append(str(o["variable"]))
+
+            env_names = [
+                str(ev["name"])
+                for ev in (wf_block.get("environment_variables") or [])
+                if isinstance(ev, dict) and ev.get("name")
+            ]
+            conv_names = [
+                str(cv["name"])
+                for cv in (wf_block.get("conversation_variables") or [])
+                if isinstance(cv, dict) and cv.get("name")
+            ]
+
+            payload.update(
+                {
+                    "app_name": app_block.get("name"),
+                    "app_mode": app_mode,
+                    "is_chatflow": app_mode_norm == "advanced-chat",
+                    "is_model_config": False,
+                    "is_chat_api": app_mode_norm in CHAT_API_MODES,
+                    "dsl_version": doc.get("version"),
+                    "node_count": len(nodes),
+                    "code_node_count": len(code_nodes),
+                    "answer_node_count": len(answer_nodes),
+                    "start_inputs": start_inputs,
+                    "end_outputs": end_outputs,
+                    "environment_variables": env_names,
+                    "conversation_variables": conv_names,
+                }
+            )
 
     try:
         inspected = inspect_code_nodes(str(resolved_wf))
@@ -246,38 +299,63 @@ def _print_info_human(info: dict[str, Any]) -> None:
         typer.echo(f"  App name / mode:  {info.get('app_name') or info['workflow_name']} ({info.get('app_mode') or 'unknown'})")
         typer.echo(f"  DSL version:      {info.get('dsl_version') or 'unknown'}")
         typer.echo(f"  Authoring mode:   {info.get('authoring_mode')}")
+        app_mode_str = str(info.get("app_mode") or "").strip().lower()
+        is_mc = bool(info.get("is_model_config"))
         is_chatflow = bool(info.get("is_chatflow"))
-        typer.echo(f"  Nodes / Code:     {info.get('node_count', 0)} total, {info.get('code_node_count', 0)} code")
-        if is_chatflow:
-            typer.echo(f"  Answer nodes:     {info.get('answer_node_count', 0)}")
-        typer.echo(f"  Start inputs:     {', '.join(info.get('start_inputs') or []) or '(none)'}")
-        if is_chatflow:
-            typer.echo(
-                f"  Conversation vars:{' ' if info.get('conversation_variables') else ' '}"
-                f"{', '.join(info.get('conversation_variables') or []) or '(none)'}"
-            )
-        else:
-            typer.echo(f"  End outputs:      {', '.join(info.get('end_outputs') or []) or '(none)'}")
-        typer.echo(f"  Env variables:    {', '.join(info.get('environment_variables') or []) or '(none)'}")
-        typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
-        tc_count = info.get("testcase_count")
-        tc_label = f"{tc_count} case(s)" if info.get("has_testcases") else "none"
-        typer.echo(f"  E2E testcases:    {tc_label}")
-        ut = info.get("unit_tests") or {}
-        typer.echo(
-            f"  Unit tests:       {ut.get('tested', 0)} tested, "
-            f"{ut.get('stub', 0)} stub, {ut.get('missing', 0)} missing"
-        )
         lp = info.get("llm_prompts") or {}
         le = info.get("llm_evals") or {}
-        typer.echo(
-            f"  LLM nodes:        {info.get('llm_node_count', 0)} total "
-            f"(prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
-            f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing)"
-        )
+        if is_mc:
+            typer.echo(f"  Model:            {info.get('model_name') or 'unknown'}")
+            typer.echo(f"  User inputs:      {', '.join(info.get('start_inputs') or []) or '(none)'}")
+            if app_mode_str == "agent-chat":
+                typer.echo(
+                    f"  Agent strategy:   {info.get('agent_strategy') or 'function_call'} "
+                    f"({info.get('agent_tool_count', 0)} enabled tool(s))"
+                )
+            typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
+            tc_count = info.get("testcase_count")
+            tc_label = f"{tc_count} case(s)" if info.get("has_testcases") else "none"
+            typer.echo(f"  E2E testcases:    {tc_label}")
+            typer.echo(
+                f"  Prompt / Eval:    prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
+                f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing"
+            )
+        else:
+            typer.echo(f"  Nodes / Code:     {info.get('node_count', 0)} total, {info.get('code_node_count', 0)} code")
+            if is_chatflow:
+                typer.echo(f"  Answer nodes:     {info.get('answer_node_count', 0)}")
+            typer.echo(f"  Start inputs:     {', '.join(info.get('start_inputs') or []) or '(none)'}")
+            if is_chatflow:
+                typer.echo(
+                    f"  Conversation vars:{' ' if info.get('conversation_variables') else ' '}"
+                    f"{', '.join(info.get('conversation_variables') or []) or '(none)'}"
+                )
+            else:
+                typer.echo(f"  End outputs:      {', '.join(info.get('end_outputs') or []) or '(none)'}")
+            typer.echo(f"  Env variables:    {', '.join(info.get('environment_variables') or []) or '(none)'}")
+            typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
+            tc_count = info.get("testcase_count")
+            tc_label = f"{tc_count} case(s)" if info.get("has_testcases") else "none"
+            typer.echo(f"  E2E testcases:    {tc_label}")
+            ut = info.get("unit_tests") or {}
+            typer.echo(
+                f"  Unit tests:       {ut.get('tested', 0)} tested, "
+                f"{ut.get('stub', 0)} stub, {ut.get('missing', 0)} missing"
+            )
+            typer.echo(
+                f"  LLM nodes:        {info.get('llm_node_count', 0)} total "
+                f"(prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
+                f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing)"
+            )
 
         env_ready = info.get("env_readiness") or {}
-        api_label = "Chatflow API:    " if info.get("is_chatflow") else "Workflow API:    "
+        api_labels = {
+            "advanced-chat": "Chatflow API:    ",
+            "chat": "Chat API:        ",
+            "agent-chat": "Agent API:       ",
+            "completion": "Completion API:  ",
+        }
+        api_label = api_labels.get(app_mode_str, "Workflow API:    ")
         typer.echo("\nAPI Readiness (.env / shell):")
         typer.echo(f"  {api_label} {'ready' if env_ready.get('workflow_api_ready') else 'not configured'}")
         typer.echo(f"  Console API:      {'ready' if env_ready.get('console_api_ready') else 'not configured'}")

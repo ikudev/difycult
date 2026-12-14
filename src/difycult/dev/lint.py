@@ -7,11 +7,21 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
-from difycult.core.config import require_workflow_dir
+from difycult.core.config import (
+    GRAPH_APP_MODES,
+    MODEL_CONFIG_APP_MODES,
+    extract_user_input_form_vars,
+    is_model_config_dsl,
+    normalize_app_mode,
+    require_workflow_dir,
+)
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
+    _run_async,
     compile_dotprompt_into_dify_node,
+    compile_dotprompt_into_model_config,
+    extract_template_vars_and_env,
     parse_dotprompt_file,
 )
 
@@ -143,6 +153,150 @@ def _check_code_prompt_generation(
             )
 
 
+def _lint_model_config_dsl(
+    workflow_dir: str,
+    dsl: dict,
+    app_mode: str,
+    errors: List[str],
+    warnings: List[str],
+) -> None:
+    """Validate Chatbot (`chat`), Agent (`agent-chat`), and Completion (`completion`) `model_config` DSLs."""
+    mc = dsl.get("model_config")
+    if not isinstance(mc, dict):
+        errors.append(f"App mode '{app_mode}' requires a top-level 'model_config' mapping")
+        return
+    if isinstance(dsl.get("workflow"), dict):
+        errors.append(f"App mode '{app_mode}' uses 'model_config' and must not define a top-level 'workflow' section")
+
+    raw_form = mc.get("user_input_form")
+    declared_vars: set[str] = set()
+    if raw_form is not None and not isinstance(raw_form, list):
+        errors.append("model_config.user_input_form must be a list")
+    elif isinstance(raw_form, list):
+        for idx, entry in enumerate(raw_form):
+            if not isinstance(entry, dict) or len(entry) != 1:
+                errors.append(f"model_config.user_input_form[{idx}] must be a single-key widget mapping")
+                continue
+            wtype, meta = next(iter(entry.items()))
+            if not isinstance(meta, dict) or not str(meta.get("variable") or "").strip():
+                errors.append(f"model_config.user_input_form[{idx}] ({wtype}) requires a non-empty 'variable'")
+                continue
+            vname = str(meta["variable"]).strip()
+            if vname in declared_vars:
+                errors.append(f"duplicate variable '{vname}' in model_config.user_input_form")
+            declared_vars.add(vname)
+            if str(wtype).strip().lower() == "select" and not (meta.get("options") or []):
+                warnings.append(f"model_config.user_input_form '{vname}' (select) has empty options")
+    # Ensure normalized vars count matches
+    _ = extract_user_input_form_vars(mc)
+
+    agent_mode = mc.get("agent_mode")
+    if app_mode == "agent-chat":
+        if not isinstance(agent_mode, dict) or not agent_mode.get("enabled"):
+            errors.append("Agent app (mode: agent-chat) requires model_config.agent_mode.enabled: true")
+        elif agent_mode.get("strategy") and agent_mode.get("strategy") not in ("function_call", "react"):
+            errors.append(
+                f"Invalid model_config.agent_mode.strategy '{agent_mode.get('strategy')}'; "
+                "expected 'function_call' or 'react'"
+            )
+        tools = (agent_mode or {}).get("tools") if isinstance(agent_mode, dict) else []
+        if tools is not None and not isinstance(tools, list):
+            errors.append("model_config.agent_mode.tools must be a list")
+        elif isinstance(tools, list):
+            for idx, tool in enumerate(tools):
+                if not isinstance(tool, dict):
+                    errors.append(f"model_config.agent_mode.tools[{idx}] must be a mapping")
+                    continue
+                if not str(tool.get("tool_name") or "").strip() or not (
+                    str(tool.get("provider_id") or "").strip() or str(tool.get("provider_name") or "").strip()
+                ):
+                    errors.append(
+                        f"model_config.agent_mode.tools[{idx}] must specify 'tool_name' and 'provider_id'/'provider_name'"
+                    )
+    elif isinstance(agent_mode, dict) and agent_mode.get("enabled"):
+        errors.append(f"model_config.agent_mode.enabled is only valid for mode 'agent-chat' (got '{app_mode}')")
+
+    prompt_type = str(mc.get("prompt_type") or "simple").strip().lower()
+    pre = mc.get("pre_prompt")
+
+    def _check_model_fields(model_cfg: object, where: str) -> None:
+        if not isinstance(model_cfg, dict) or not str(model_cfg.get("provider") or "").strip() or not str(model_cfg.get("name") or "").strip():
+            errors.append(f"{where} must define non-empty 'provider' and 'name'")
+
+    if isinstance(pre, str) and pre.startswith("@file:"):
+        rel = pre[len("@file:"):].strip()
+        prompt_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
+        if not os.path.isfile(prompt_path):
+            errors.append(f"model_config.pre_prompt @file target missing: {prompt_path}")
+            return
+        try:
+            dp_info = parse_dotprompt_file(prompt_path)
+        except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+            errors.append(f"model_config.pre_prompt ({rel}): invalid Dotprompt: {exc}")
+            return
+
+        raw_dify_tokens = dp_info.get("raw_dify_tokens") or []
+        for bad_tok in raw_dify_tokens:
+            errors.append(
+                f"model_config.pre_prompt ({rel}): raw Dify token '{bad_tok}' in Dotprompt body; "
+                "use {{var}} + user_input_form (or {{context}} with dify.inputs.context: context)"
+            )
+        if raw_dify_tokens:
+            return
+
+        compiled_mc = copy.deepcopy(mc)
+        try:
+            compile_dotprompt_into_model_config(prompt_path, compiled_mc, info=dp_info)
+        except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+            errors.append(f"model_config.pre_prompt ({rel}): invalid Dotprompt: {exc}")
+            return
+
+        dify_inputs = dp_info.get("dify_inputs") or {}
+        input_default = dp_info.get("input_default") or {}
+        for tvar in dp_info.get("template_vars") or []:
+            if tvar not in declared_vars and tvar not in input_default and tvar not in dify_inputs:
+                errors.append(
+                    f"model_config.pre_prompt ({rel}): variable '{{{{{tvar}}}}}' is not declared in "
+                    "model_config.user_input_form (or input.default / dify.inputs)"
+                )
+
+        if prompt_type == "simple":
+            parsed = dp_info.get("parsed")
+            if parsed is not None:
+                from dotpromptz import DataArgument, Dotprompt
+                from difycult.llm.dotprompt import _rendered_messages_to_dicts
+
+                dummy_in = {tv: tv for tv in (dp_info.get("template_vars") or [])}
+                rendered = _run_async(Dotprompt().render(dp_info["source"], DataArgument(input=dummy_in)))
+                msgs = _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+                roles = {m["role"] for m in msgs if m.get("role")}
+                if len(roles) > 1:
+                    warnings.append(
+                        f"model_config.pre_prompt ({rel}) defines multiple roles {sorted(roles)} with prompt_type='simple'; "
+                        "compiled pre_prompt will join message text"
+                    )
+
+        _check_model_fields(compiled_mc.get("model"), f"model_config.model (or {rel})")
+    else:
+        _check_model_fields(mc.get("model"), "model_config.model")
+        pre_str = pre if isinstance(pre, str) else ""
+        if pre_str.strip():
+            warnings.append(
+                "model_config.pre_prompt is inline instead of @file: (run 'difycult eval extract' or move it to prompts/)"
+            )
+            cleaned_pre = pre_str.replace("{{#context#}}", "")
+            tvars, _, raw_toks = extract_template_vars_and_env(cleaned_pre)
+            for bad_tok in raw_toks:
+                errors.append(f"model_config.pre_prompt contains unsupported graph selector '{bad_tok}'")
+            for tvar in tvars:
+                if tvar not in declared_vars:
+                    errors.append(
+                        f"model_config.pre_prompt references '{{{{{tvar}}}}}' which is not in model_config.user_input_form"
+                    )
+        elif app_mode == "completion" and prompt_type == "simple":
+            warnings.append("Completion app (mode: completion) has empty model_config.pre_prompt")
+
+
 def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str], List[str]]:
     """Run static lint checks on a workflow directory and return (errors, warnings)."""
     errors: List[str] = []
@@ -159,8 +313,21 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
 
-    wf = dsl.get("workflow", {})
-    app_mode = str((dsl.get("app") or {}).get("mode") or "workflow").strip().lower()
+    raw_mode = (dsl.get("app") or {}).get("mode")
+    try:
+        app_mode = normalize_app_mode(str(raw_mode) if raw_mode is not None else "workflow")
+    except ValueError as exc:
+        return [str(exc)], []
+
+    if app_mode in MODEL_CONFIG_APP_MODES or is_model_config_dsl(dsl):
+        _lint_model_config_dsl(workflow_dir, dsl, app_mode, errors, warnings)
+        if strict:
+            errors, warnings = errors + warnings, []
+        return errors, warnings
+
+    wf = dsl.get("workflow")
+    if not isinstance(wf, dict):
+        return [f"App mode '{app_mode}' requires a top-level 'workflow' section"], []
     is_chatflow = app_mode == "advanced-chat"
     graph = wf.get("graph", {})
     nodes = graph.get("nodes", [])

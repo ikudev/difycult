@@ -17,16 +17,21 @@ metadata:
     install: "uv tool install git+https://github.com/ikudev/difycult.git"
 ---
 
-# Evaluate a Dify workflow or Chatflow (`difycult e2e`)
+# Evaluate a Dify app end-to-end (`difycult e2e`)
 
-E2E tests run the **published** app via `POST /v1/workflows/run` (for `app.mode: workflow`) or `POST /v1/chat-messages` (for Chatflows `app.mode: advanced-chat`, supporting single-turn `query` and multi-turn `turns` with automatic `conversation_id` chaining). Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
+E2E tests run the **published** app via Dify's Service API:
+- **Workflow (`workflow`)**: `POST /v1/workflows/run` (`inputs` -> `outputs` + `node_executions`).
+- **Chatflow (`advanced-chat`), Chatbot (`chat`), Agent (`agent-chat`)**: `POST /v1/chat-messages` (single-turn `query` or multi-turn `turns` with automatic `conversation_id` chaining; `expect_tools` / `expect_tools_absent` for Agents).
+- **Completion (`completion`)**: `POST /v1/completion-messages` (`inputs` -> `answer`).
 
-## 1. Analyze workflow / Chatflow contract & design `e2e/test_spec.md`
+Each live run spends LLM and API quota, so generate and validate offline first, target individual `--case` IDs while iterating, and ask the user before running a large suite.
 
-Inspect `template.yml` and `nodes/*.py` end-to-end:
+## 1. Analyze app contract & design `e2e/test_spec.md`
 
-1. **App mode & Start (`type: start`)**: check `app.mode` (`workflow` vs `advanced-chat`), variable names, types (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, `allowed_file_types`, `allowed_file_extensions`, and `sys.query` / `sys.*` references.
-2. **Outputs (`type: end` or `type: answer`)**: inspect `end` outputs (workflows) or `answer` nodes and `conversation_variables` / `assigner` nodes (Chatflows).
+Inspect `template.yml` (and `nodes/*.py` / `prompts/*.prompt`):
+
+1. **App mode & inputs**: check `app.mode` (`workflow`, `advanced-chat`, `chat`, `agent-chat`, `completion`), `start` variables or `model_config.user_input_form` (`text-input`, `paragraph`, `number`, `select`, `file`, `file-list`), `required`, `max_length`, `options`, and `sys.query` / `sys.*` references.
+2. **Outputs & tools**: inspect `end` outputs (workflows), `answer` nodes and `conversation_variables` / `assigner` nodes (Chatflows), `pre_prompt` / `answer` (Chatbot/Completion), or `model_config.agent_mode` tools & strategy (Agents).
 3. **Branches & error paths**: inspect `if-else`, `question-classifier`, `error_strategy`, `iteration`/`loop`, and early returns in `nodes/*.py`.
 4. **Side effects & env vars**: identify HTTP Request / external tool calls so test data avoids mutating production systems.
 
@@ -73,8 +78,8 @@ difycult e2e analyze -C <dir>           # cluster latest e2e/output/run_* failur
 difycult e2e analyze -C <dir> --json    # machine-readable clusters + first_failing_node
 ```
 
-1. Triage each cluster (`stale_published_app`, `node_error`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
-2. For Code/prompt/DSL fixes: add a unit regression test from `first_failing_node.inputs` (`difycult-test`), fix (`difycult-develop`), pass `difycult check --strict`, deploy & Publish (`difycult-deploy` — guiding the user manually if Console API is unconfigured), then rerun `--case`.
+1. Triage each cluster (`stale_published_app`, `node_error`, `tool_assertion_mismatch`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
+2. For prompt or `tool_assertion_mismatch` failures on LLM/`model_config` apps, refine `prompts/<slug>.prompt` (`prompts/pre_prompt.prompt`) and test via `difycult eval run` (`difycult-eval-llm`). For Code/DSL fixes: add a unit regression test from `first_failing_node.inputs` (`difycult-test`), fix (`difycult-develop`), pass `difycult check --strict`, deploy & Publish (`difycult-deploy` — guiding the user manually if Console API is unconfigured), then rerun `--case`.
 3. If `stale_published_app` appears, do not debug local code — hand off to `difycult-deploy` to upload/import and **Publish** in Studio.
 4. Compare baseline vs candidate runs for regressions and fixes:
 

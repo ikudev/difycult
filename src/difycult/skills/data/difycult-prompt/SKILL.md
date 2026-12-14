@@ -19,7 +19,7 @@ metadata:
 
 # Author & extract Dify LLM Dotprompts (`difycult eval`)
 
-LLM node prompts follow Google's **Dotprompt** specification (`prompts/<slug>.prompt`) parsed with `dotpromptz` and linked via `prompt_template: "@file:prompts/<slug>.prompt"` in `template.yml`. Each `.prompt` file is the single source of truth for the node's `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable selectors, and Handlebars messages.
+LLM node prompts — and `model_config.pre_prompt` in Chatbot (`chat`), Agent (`agent-chat`), and Completion (`completion`) apps — follow Google's **Dotprompt** specification (`prompts/<slug>.prompt` or `prompts/pre_prompt.prompt`) parsed with `dotpromptz` and linked via `@file:...` in `template.yml`. Each `.prompt` file is the single source of truth for `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable bindings, and Handlebars messages.
 
 ## 1. Inspect or extract existing prompts (`difycult eval`)
 

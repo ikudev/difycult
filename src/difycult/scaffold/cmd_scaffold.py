@@ -68,13 +68,13 @@ def cmd_create(
         str,
         typer.Option(
             "--mode",
-            help="Blank app mode: 'workflow' (default) or 'chatflow' ('advanced-chat').",
+            help="Blank app mode: 'workflow' (default), 'chatflow' ('advanced-chat'), 'chatbot' ('chat'), 'agent' ('agent-chat'), or 'completion'.",
         ),
     ] = "workflow",
     workflow_dir: WorkflowDirOpt = None,
     dist_dir: DistDirOpt = None,
 ) -> None:
-    """Create a blank workflow or chatflow directory, or scaffold from a DSL/.ifpkg file."""
+    """Create a blank Dify app directory (workflow, chatflow, chatbot, agent, completion), or scaffold from a DSL/.ifpkg file."""
     _do_create(ctx, directory, from_file, include_tools, dsl_version, mode, workflow_dir, dist_dir)
 
 

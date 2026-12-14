@@ -3,6 +3,7 @@
 ## Structure
 
 ```yaml
+# Graph apps (`workflow`, `advanced-chat`)
 app:
   mode: workflow           # or 'advanced-chat' for Chatflows
 workflow:
@@ -11,6 +12,15 @@ workflow:
   graph:
     nodes:                 # [{id, type: custom, data: {type, title, ...}, position, width, height, ...}]
     edges:                 # [{id, source, sourceHandle, target, targetHandle: target, type: custom, data: {sourceType, targetType, ...}}]
+
+# Single-model apps (`chat`, `agent-chat`, `completion`)
+app:
+  mode: agent-chat         # 'chat' | 'agent-chat' | 'completion'
+model_config:
+  model: {provider: openai, name: gpt-4o-mini, mode: chat, completion_params: {}}
+  pre_prompt: "@file:prompts/pre_prompt.prompt"
+  user_input_form: [{text-input: {variable: topic, label: topic, required: false, default: ""}}]
+  agent_mode: {enabled: true, strategy: function_call, max_iteration: 5, tools: []}
 ```
 
 - **Node `id`**: a unique string, conventionally a 13-digit millisecond timestamp such as `'1733040000001'`. **Never change an existing id.** References point at ids, and `difycult scaffold unpack` maps node files by id.
@@ -64,7 +74,8 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - `env.X` references not in `environment_variables`;
 - `conversation.X` references missing from `workflow.conversation_variables` or used in non-chatflow `workflow` mode;
 - Chatflow/Workflow mode mismatches (`end` node or missing `answer` node in `advanced-chat`, or `answer` node in `workflow`);
-- missing `@file` target (`nodes/*.py` or `prompts/<slug>.prompt`);
+- `model_config` (`chat`, `agent-chat`, `completion`) mismatches: top-level `workflow` section alongside `model_config`, missing `model.provider`/`name`, duplicate/invalid `user_input_form` entries, `agent_mode.enabled` mismatch with `agent-chat` vs `chat`/`completion`, invalid `agent_mode.strategy` (`function_call`/`react`), incomplete `agent_mode.tools` entries, or `pre_prompt` variables not declared in `user_input_form` / `input.default` / `dify.inputs`;
+- missing `@file` target (`nodes/*.py` or `prompts/*.prompt`);
 - invalid Dotprompt frontmatter/Handlebars, raw `{{#...#}}` in `.prompt` body, or unmapped `dify.inputs` / `{{@env.NAME}}` references in `prompts/*.prompt`;
 - Code nodes generating/passing prompt outputs (`prompt`, `system_prompt`, `user_prompt`, etc.), generating entire `system` messages, or acting as instructionless pass-throughs into LLM nodes;
 - `main()` arguments that differ from YAML `variables`;

@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from difycult.core.config import get_workflow_name, require_workflow_dir
+from difycult.core.config import (
+    CHAT_API_MODES,
+    extract_user_input_form_vars,
+    get_workflow_name,
+    is_model_config_dsl,
+    require_workflow_dir,
+)
 from difycult.test.runner import find_template_file
 
 # Minimal valid 1x1 transparent PNG (67 bytes)
@@ -150,6 +156,32 @@ def _inspect_workflow_contract(wf_dir: str) -> Dict[str, Any]:
     app_block = dsl.get("app") or {}
     app_name = app_block.get("name") or get_workflow_name(wf_dir)
     app_mode = str(app_block.get("mode") or "workflow").strip().lower()
+
+    if is_model_config_dsl(dsl) and isinstance(dsl.get("model_config"), dict):
+        mc = dsl["model_config"]
+        start_vars = extract_user_input_form_vars(mc)
+        agent_cfg = mc.get("agent_mode") if isinstance(mc.get("agent_mode"), dict) else {}
+        agent_tools: List[str] = []
+        if app_mode == "agent-chat" and agent_cfg.get("enabled"):
+            for t in agent_cfg.get("tools") or []:
+                if isinstance(t, dict) and t.get("enabled", True) and t.get("tool_name"):
+                    agent_tools.append(str(t["tool_name"]))
+        file_upload_enabled = bool((mc.get("file_upload") or {}).get("enabled"))
+        return {
+            "workflow_name": str(app_name),
+            "app_mode": app_mode,
+            "is_chatflow": False,
+            "is_model_config": True,
+            "is_chat_api": app_mode in CHAT_API_MODES,
+            "start_vars": start_vars,
+            "end_nodes": [],
+            "answer_nodes": [],
+            "code_titles": [],
+            "agent_tools": agent_tools,
+            "conversation_variables": [],
+            "file_upload_enabled": file_upload_enabled,
+        }
+
     wf_block = dsl.get("workflow") or {}
     nodes = ((wf_block.get("graph") or {}).get("nodes")) or []
 
@@ -182,10 +214,13 @@ def _inspect_workflow_contract(wf_dir: str) -> Dict[str, Any]:
         "workflow_name": str(app_name),
         "app_mode": app_mode,
         "is_chatflow": app_mode == "advanced-chat",
+        "is_model_config": False,
+        "is_chat_api": app_mode in CHAT_API_MODES,
         "start_vars": start_vars,
         "end_nodes": end_nodes,
         "answer_nodes": answer_nodes,
         "code_titles": code_titles,
+        "agent_tools": [],
         "conversation_variables": list(wf_block.get("conversation_variables") or []),
         "file_upload_enabled": file_upload_enabled,
     }
@@ -235,7 +270,10 @@ def generate_e2e_cases(
 
     expected_outputs = _build_expected_outputs(contract["end_nodes"])
     expect_nodes = contract["code_titles"][:1] if len(contract["end_nodes"]) > 1 else contract["code_titles"]
-    is_chatflow = bool(contract.get("is_chatflow"))
+    app_mode = contract.get("app_mode") or "workflow"
+    is_chat_api = bool(contract.get("is_chat_api"))
+    is_completion = app_mode == "completion"
+    agent_tools = contract.get("agent_tools") or []
 
     happy_inputs = {
         str(v["variable"]): _sample_start_value(v, fixture_map)
@@ -246,7 +284,7 @@ def generate_e2e_cases(
         if v.get("required", True):
             boundary_inputs[str(v["variable"])] = _minimal_start_value(v, fixture_map)
 
-    if is_chatflow:
+    if is_chat_api:
         chat_expected = {"status": "succeeded", "answer": {"type": "string", "len_gte": 1}}
         generated_cases: List[Dict[str, Any]] = [
             {
@@ -275,6 +313,18 @@ def generate_e2e_cases(
                         }
                     )
                     extra_idx += 1
+
+        if app_mode == "agent-chat" and agent_tools:
+            generated_cases.append(
+                {
+                    "case_id": "T-01",
+                    "description": f"Agent tool invocation ({agent_tools[0]})",
+                    "query": f"Please use the {agent_tools[0]} tool to answer this request.",
+                    "inputs": dict(happy_inputs),
+                    "expected": dict(chat_expected),
+                    "expect_tools": [agent_tools[0]],
+                }
+            )
 
         generated_cases.append(
             {
@@ -332,6 +382,72 @@ def generate_e2e_cases(
                     "inputs": dict(happy_inputs),
                     "expected": dict(chat_expected),
                     **({"expect_nodes": expect_nodes} if expect_nodes else {}),
+                }
+            )
+    elif is_completion:
+        comp_expected = {"status": "succeeded", "answer": {"type": "string", "len_gte": 1}}
+        generated_cases = [
+            {
+                "case_id": "N-01",
+                "description": "Happy path completion request",
+                "inputs": happy_inputs,
+                "expected": dict(comp_expected),
+            }
+        ]
+        extra_idx = 2
+        for v in contract["start_vars"]:
+            if str(v.get("type") or "").strip().lower() == "select":
+                options = list(v.get("options") or [])
+                for opt in options[1:4]:
+                    variant_inputs = dict(happy_inputs)
+                    variant_inputs[str(v["variable"])] = opt
+                    generated_cases.append(
+                        {
+                            "case_id": f"N-{extra_idx:02d}",
+                            "description": f"Select option {v['variable']}={opt!r}",
+                            "inputs": variant_inputs,
+                            "expected": dict(comp_expected),
+                        }
+                    )
+                    extra_idx += 1
+
+        generated_cases.append(
+            {
+                "case_id": "B-01",
+                "description": "Boundary: minimal required inputs and omitted optional inputs",
+                "inputs": boundary_inputs,
+                "expected": {"status": "succeeded"},
+            }
+        )
+        error_inputs = dict(happy_inputs)
+        first_req_text = next(
+            (
+                str(v["variable"])
+                for v in contract["start_vars"]
+                if v.get("required", True)
+                and str(v.get("type") or "text-input").lower() in ("text-input", "paragraph", "json")
+            ),
+            None,
+        )
+        if first_req_text is not None:
+            error_inputs[first_req_text] = ""
+        else:
+            error_inputs = {}
+        generated_cases.append(
+            {
+                "case_id": "E-01",
+                "description": "Edge/error: empty required input",
+                "inputs": error_inputs,
+                "expected": {"status": "succeeded"},
+            }
+        )
+        if fixture_map:
+            generated_cases.append(
+                {
+                    "case_id": "F-01",
+                    "description": "File upload inputs from e2e/input/",
+                    "inputs": dict(happy_inputs),
+                    "expected": dict(comp_expected),
                 }
             )
     else:
@@ -430,7 +546,7 @@ def generate_e2e_cases(
 
     final_doc = {
         "workflow": existing_doc.get("workflow") or contract["workflow_name"],
-        **({"app_mode": "advanced-chat"} if is_chatflow else {}),
+        **({"app_mode": app_mode} if app_mode != "workflow" else {}),
         "cases": final_cases,
     }
 

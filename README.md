@@ -146,8 +146,8 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`setup`**           | Setup       | `difycult setup [--workspace] [--agent <name>] [--skills-only \| --cli-only] [--dev]`          | Install CLI and bundled `difycult-*` skills to coding agents.                                              |
 | **`update`**          | Setup       | `difycult update [--workspace] [-y]`                                                          | Reinstall/update `difycult-*` skills and upgrade CLI.                                                      |
 | **`info`**            | Diagnostics | `difycult info [--json]`                                                                      | Show project metadata, authoring mode, API readiness, installed skills, and CLI version.                     |
-| **`create`**          | Scaffold    | `difycult create [<dir>] [--mode workflow\|chatflow] [--from <file>] [--include-tools]`       | Initialize a blank Workflow or Chatflow (`advanced-chat`), or scaffold from DSL/ifpkg.              |
-| **`scaffold create`** | Scaffold    | `difycult scaffold create [<dir>] [--mode workflow\|chatflow] [--from <file>]`                | Alias for `difycult create`.                                                                               |
+| **`create`**          | Scaffold    | `difycult create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|completion] [--from <file>]` | Initialize a blank Workflow, Chatflow, Chatbot, Agent, or Completion app, or scaffold from DSL/ifpkg. |
+| **`scaffold create`** | Scaffold    | `difycult scaffold create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|completion]` | Alias for `difycult create`.                                                                               |
 | **`scaffold import`** | Scaffold    | `difycult scaffold import <file> [<dir>] [--include-tools]`                                   | Import an exported Dify DSL or `.ifpkg` archive into a workflow directory.                                 |
 | **`scaffold unpack`** | Scaffold    | `difycult scaffold unpack [--file <path>] [--include-tools]`                                  | Extract Code nodes from `.yml`/`.yaml`/`.ifpkg` into `template.yml`, `nodes/*.py`, and test stubs. |
 | **`test status`**     | Test        | `difycult test status [--json]`                                                               | Inspect Code nodes in `template.yml` and report unit test status (`tested`/`stub`/`missing`).        |
@@ -181,9 +181,12 @@ Run commands with `difycult <command> [arguments] [options]`.
 ### Scenario A: Create a Blank Workflow or Import a Studio Export
 
 ```bash
-# 1a. Initialize a blank Start -> Code -> End workflow in ./my-wf (or pass --mode chatflow)
+# 1a. Initialize a blank Workflow (or --mode chatflow | chatbot | agent | completion)
 difycult create ./my-wf
 difycult create ./my-chat --mode chatflow
+difycult create ./my-bot --mode chatbot
+difycult create ./my-agent --mode agent
+difycult create ./my-comp --mode completion
 
 # 1b. Or import directly from an exported Dify Studio DSL (.yml/.yaml) or App Package (.ifpkg)
 difycult scaffold import path/to/export.ifpkg ./my-wf

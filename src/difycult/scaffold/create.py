@@ -6,8 +6,10 @@ import yaml
 
 from difycult.core.config import (
     BlockDumper,
+    MODEL_CONFIG_APP_MODES,
     get_workflow_dir,
     get_workflow_name,
+    normalize_app_mode,
     resolve_dist_dir,
 )
 from difycult.scaffold.unpack import (
@@ -71,15 +73,50 @@ if __name__ == "__main__":
     unittest.main()
 '''
 
+STARTER_CHATBOT_PROMPT = """---
+model: openai/gpt-4o-mini
+config:
+  temperature: 0.7
+input:
+  schema:
+    topic: string
+  default:
+    topic: general topics
+dify.mode: chat
+dify.provider: openai
+dify.app_mode: chat
+---
+{{role "system"}}
+You are a helpful AI assistant specializing in {{topic}}. Answer concisely and accurately.
+"""
 
-def normalize_app_mode(mode: Optional[str]) -> str:
-    """Normalize user-supplied app mode ('workflow' | 'chatflow' | 'advanced-chat')."""
-    raw = (mode or "workflow").strip().lower()
-    if raw == "workflow":
-        return "workflow"
-    if raw in ("chatflow", "advanced-chat"):
-        return "advanced-chat"
-    raise ValueError(f"Unsupported app mode '{mode}'. Choose 'workflow' or 'chatflow' ('advanced-chat').")
+STARTER_AGENT_PROMPT = """---
+model: openai/gpt-4o-mini
+config:
+  temperature: 0.3
+dify.mode: chat
+dify.provider: openai
+dify.app_mode: agent-chat
+---
+{{role "system"}}
+You are a capable AI agent. Use the configured tools carefully when needed and cite facts accurately.
+"""
+
+STARTER_COMPLETION_PROMPT = """---
+model: openai/gpt-4o-mini
+config:
+  temperature: 0.5
+input:
+  schema:
+    text: string
+dify.mode: chat
+dify.provider: openai
+dify.app_mode: completion
+---
+Respond clearly and concisely to the following input:
+
+{{text}}
+"""
 
 
 def _write_if_missing(path: str, content: str) -> None:
@@ -376,6 +413,138 @@ def build_blank_chatflow_dsl(workflow_name: str, dsl_version: str = DEFAULT_DSL_
     }
 
 
+def _base_model_config(
+    *,
+    temperature: float,
+    agent_enabled: bool,
+    agent_strategy: str,
+    user_input_form: list[dict],
+) -> dict:
+    return {
+        "agent_mode": {
+            "enabled": agent_enabled,
+            "max_iteration": 5,
+            "strategy": agent_strategy,
+            "tools": [],
+        },
+        "chat_prompt_config": {},
+        "completion_prompt_config": {},
+        "dataset_configs": {"datasets": {"datasets": []}, "retrieval_model": "multiple"},
+        "dataset_query_variable": "",
+        "external_data_tools": [],
+        "file_upload": {"enabled": False, "number_limits": 3, "allowed_file_types": ["image"]},
+        "model": {
+            "completion_params": {"temperature": temperature},
+            "mode": "chat",
+            "name": "gpt-4o-mini",
+            "provider": "openai",
+        },
+        "more_like_this": {"enabled": False},
+        "opening_statement": "",
+        "pre_prompt": "@file:prompts/pre_prompt.prompt",
+        "prompt_type": "simple",
+        "retriever_resource": {"enabled": False},
+        "sensitive_word_avoidance": {"configs": [], "enabled": False, "type": ""},
+        "speech_to_text": {"enabled": False},
+        "suggested_questions": [],
+        "suggested_questions_after_answer": {"enabled": False},
+        "text_to_speech": {"enabled": False, "language": "", "voice": ""},
+        "user_input_form": user_input_form,
+    }
+
+
+def build_blank_chatbot_dsl(workflow_name: str, dsl_version: str = DEFAULT_DSL_VERSION) -> dict:
+    """Return a minimal valid Dify Chatbot DSL (`mode: chat`)."""
+    return {
+        "app": {
+            "description": "",
+            "icon": "🤖",
+            "icon_background": "#FFEAD5",
+            "icon_type": "emoji",
+            "mode": "chat",
+            "name": workflow_name,
+            "use_icon_as_answer_icon": False,
+        },
+        "dependencies": [],
+        "kind": "app",
+        "model_config": _base_model_config(
+            temperature=0.7,
+            agent_enabled=False,
+            agent_strategy="react",
+            user_input_form=[
+                {
+                    "text-input": {
+                        "default": "general topics",
+                        "label": "topic",
+                        "max_length": 128,
+                        "required": False,
+                        "variable": "topic",
+                    }
+                }
+            ],
+        ),
+        "version": dsl_version,
+    }
+
+
+def build_blank_agent_dsl(workflow_name: str, dsl_version: str = DEFAULT_DSL_VERSION) -> dict:
+    """Return a minimal valid Dify Agent DSL (`mode: agent-chat`)."""
+    return {
+        "app": {
+            "description": "",
+            "icon": "🕵️",
+            "icon_background": "#FFEAD5",
+            "icon_type": "emoji",
+            "mode": "agent-chat",
+            "name": workflow_name,
+            "use_icon_as_answer_icon": False,
+        },
+        "dependencies": [],
+        "kind": "app",
+        "model_config": _base_model_config(
+            temperature=0.3,
+            agent_enabled=True,
+            agent_strategy="function_call",
+            user_input_form=[],
+        ),
+        "version": dsl_version,
+    }
+
+
+def build_blank_completion_dsl(workflow_name: str, dsl_version: str = DEFAULT_DSL_VERSION) -> dict:
+    """Return a minimal valid Dify Completion DSL (`mode: completion`)."""
+    return {
+        "app": {
+            "description": "",
+            "icon": "✍️",
+            "icon_background": "#FFEAD5",
+            "icon_type": "emoji",
+            "mode": "completion",
+            "name": workflow_name,
+            "use_icon_as_answer_icon": False,
+        },
+        "dependencies": [],
+        "kind": "app",
+        "model_config": _base_model_config(
+            temperature=0.5,
+            agent_enabled=False,
+            agent_strategy="react",
+            user_input_form=[
+                {
+                    "text-input": {
+                        "default": "",
+                        "label": "text",
+                        "max_length": 1000,
+                        "required": True,
+                        "variable": "text",
+                    }
+                }
+            ],
+        ),
+        "version": dsl_version,
+    }
+
+
 def create_workflow(
     target_dir: Optional[str] = None,
     *,
@@ -385,7 +554,7 @@ def create_workflow(
     dsl_version: str = DEFAULT_DSL_VERSION,
     mode: str = "workflow",
 ) -> str:
-    """Initialize a blank workflow/chatflow directory or import a DSL/.ifpkg file into target_dir."""
+    """Initialize a blank Dify app directory or import a DSL/.ifpkg file into target_dir."""
     workflow_dir = os.path.abspath(target_dir) if target_dir else get_workflow_dir()
 
     if from_file:
@@ -398,23 +567,22 @@ def create_workflow(
 
     app_mode = normalize_app_mode(mode)
     is_chatflow = app_mode == "advanced-chat"
+    is_model_config = app_mode in MODEL_CONFIG_APP_MODES
 
     wf_name = get_workflow_name(workflow_dir)
     resolved_dist = resolve_dist_dir(dist_dir, workflow_dir=workflow_dir)
-    nodes_dir = os.path.join(workflow_dir, "nodes")
-    tests_dir = os.path.join(workflow_dir, "tests")
     e2e_dir = os.path.join(workflow_dir, "e2e")
 
     os.makedirs(resolved_dist, exist_ok=True)
-    os.makedirs(nodes_dir, exist_ok=True)
-    os.makedirs(tests_dir, exist_ok=True)
     os.makedirs(os.path.join(e2e_dir, "input"), exist_ok=True)
     os.makedirs(os.path.join(e2e_dir, "output"), exist_ok=True)
 
     _write_if_missing(os.path.join(workflow_dir, ".gitignore"), DEFAULT_GITIGNORE)
-    _write_if_missing(os.path.join(nodes_dir, "__init__.py"), NODES_INIT_CODE)
-    _write_if_missing(os.path.join(tests_dir, "__init__.py"), '"""Workflow unit tests."""\n')
-    tc_payload = {"workflow": wf_name, **({"app_mode": "advanced-chat"} if is_chatflow else {}), "cases": []}
+    tc_payload = {
+        "workflow": wf_name,
+        **({"app_mode": app_mode} if app_mode != "workflow" else {}),
+        "cases": [],
+    }
     _write_if_missing(
         os.path.join(e2e_dir, "testcases.json"),
         json.dumps(tc_payload, ensure_ascii=False, indent=2) + "\n",
@@ -424,24 +592,55 @@ def create_workflow(
 
     template_path = os.path.join(workflow_dir, "template.yml")
     legacy_path = os.path.join(workflow_dir, "workflow.t.yml")
-    if not os.path.isfile(template_path) and not os.path.isfile(legacy_path):
-        dsl = (
-            build_blank_chatflow_dsl(wf_name, dsl_version=dsl_version)
-            if is_chatflow
-            else build_blank_dsl(wf_name, dsl_version=dsl_version)
-        )
-        with open(template_path, "w", encoding="utf-8") as f:
-            yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
-        _write_if_missing(
-            os.path.join(nodes_dir, "n1_main.py"),
-            STARTER_CHATFLOW_NODE_CODE if is_chatflow else STARTER_NODE_CODE,
-        )
-        _write_if_missing(
-            os.path.join(tests_dir, "test_n1_main.py"),
-            STARTER_CHATFLOW_TEST_CODE if is_chatflow else STARTER_TEST_CODE,
-        )
 
-    kind_label = "chatflow (advanced-chat)" if is_chatflow else "workflow"
+    if is_model_config:
+        prompts_dir = os.path.join(workflow_dir, "prompts")
+        os.makedirs(prompts_dir, exist_ok=True)
+        if not os.path.isfile(template_path) and not os.path.isfile(legacy_path):
+            if app_mode == "chat":
+                dsl = build_blank_chatbot_dsl(wf_name, dsl_version=dsl_version)
+                starter_prompt = STARTER_CHATBOT_PROMPT
+            elif app_mode == "agent-chat":
+                dsl = build_blank_agent_dsl(wf_name, dsl_version=dsl_version)
+                starter_prompt = STARTER_AGENT_PROMPT
+            else:
+                dsl = build_blank_completion_dsl(wf_name, dsl_version=dsl_version)
+                starter_prompt = STARTER_COMPLETION_PROMPT
+            with open(template_path, "w", encoding="utf-8") as f:
+                yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
+            _write_if_missing(os.path.join(prompts_dir, "pre_prompt.prompt"), starter_prompt)
+        mode_labels = {
+            "chat": "chatbot (chat)",
+            "agent-chat": "agent (agent-chat)",
+            "completion": "completion (completion)",
+        }
+        kind_label = mode_labels[app_mode]
+    else:
+        nodes_dir = os.path.join(workflow_dir, "nodes")
+        tests_dir = os.path.join(workflow_dir, "tests")
+        os.makedirs(nodes_dir, exist_ok=True)
+        os.makedirs(tests_dir, exist_ok=True)
+        _write_if_missing(os.path.join(nodes_dir, "__init__.py"), NODES_INIT_CODE)
+        _write_if_missing(os.path.join(tests_dir, "__init__.py"), '"""Workflow unit tests."""\n')
+
+        if not os.path.isfile(template_path) and not os.path.isfile(legacy_path):
+            dsl = (
+                build_blank_chatflow_dsl(wf_name, dsl_version=dsl_version)
+                if is_chatflow
+                else build_blank_dsl(wf_name, dsl_version=dsl_version)
+            )
+            with open(template_path, "w", encoding="utf-8") as f:
+                yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
+            _write_if_missing(
+                os.path.join(nodes_dir, "n1_main.py"),
+                STARTER_CHATFLOW_NODE_CODE if is_chatflow else STARTER_NODE_CODE,
+            )
+            _write_if_missing(
+                os.path.join(tests_dir, "test_n1_main.py"),
+                STARTER_CHATFLOW_TEST_CODE if is_chatflow else STARTER_TEST_CODE,
+            )
+        kind_label = "chatflow (advanced-chat)" if is_chatflow else "workflow"
+
     print(f"[create] Initialized blank {kind_label} '{wf_name}' -> {workflow_dir}")
     return workflow_dir
 

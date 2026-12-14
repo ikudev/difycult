@@ -6,6 +6,65 @@ import yaml
 _WORKFLOW_DIR: Optional[str] = None
 _DIST_DIR: Optional[str] = None
 
+GRAPH_APP_MODES = ("workflow", "advanced-chat")
+MODEL_CONFIG_APP_MODES = ("chat", "agent-chat", "completion")
+CHAT_API_MODES = ("advanced-chat", "chat", "agent-chat")
+ALL_APP_MODES = ("workflow", "advanced-chat", "chat", "agent-chat", "completion")
+
+
+def normalize_app_mode(mode: Optional[str]) -> str:
+    """Normalize a user-supplied or DSL app mode into a canonical Dify mode."""
+    raw = (mode or "workflow").strip().lower()
+    if raw == "workflow":
+        return "workflow"
+    if raw in ("chatflow", "advanced-chat"):
+        return "advanced-chat"
+    if raw in ("chatbot", "chat"):
+        return "chat"
+    if raw in ("agent", "agent-chat"):
+        return "agent-chat"
+    if raw in ("completion", "text-generator"):
+        return "completion"
+    raise ValueError(
+        f"Unsupported app mode '{mode}'. Choose 'workflow', 'chatflow' ('advanced-chat'), "
+        "'chatbot' ('chat'), 'agent' ('agent-chat'), or 'completion'."
+    )
+
+
+def is_model_config_dsl(dsl: object) -> bool:
+    """Return True if a parsed Dify DSL represents a model_config app (chat, agent-chat, completion)."""
+    if not isinstance(dsl, dict):
+        return False
+    mode = str((dsl.get("app") or {}).get("mode") or "").strip().lower()
+    if mode in MODEL_CONFIG_APP_MODES:
+        return True
+    return isinstance(dsl.get("model_config"), dict) and not isinstance(dsl.get("workflow"), dict)
+
+
+def extract_user_input_form_vars(model_config: object) -> list[dict]:
+    """Flatten Dify `model_config.user_input_form` widget entries into Start-like variable dicts."""
+    if not isinstance(model_config, dict):
+        return []
+    raw_form = model_config.get("user_input_form")
+    if not isinstance(raw_form, list):
+        return []
+    out: list[dict] = []
+    for entry in raw_form:
+        if not isinstance(entry, dict):
+            continue
+        for wtype, meta in entry.items():
+            if not isinstance(meta, dict):
+                continue
+            var_name = str(meta.get("variable") or "").strip()
+            if not var_name:
+                continue
+            item = dict(meta)
+            item["variable"] = var_name
+            item["type"] = str(item.get("type") or wtype or "text-input").strip().lower()
+            out.append(item)
+            break
+    return out
+
 
 class BlockDumper(yaml.SafeDumper):
     """YAML dumper that formats multiline strings using literal block style (|)."""

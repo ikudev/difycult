@@ -30,12 +30,153 @@ from typing import Any, Callable, Iterable, Optional
 
 import yaml
 
-from difycult.core.config import BlockDumper
+from difycult.core.config import (
+    MODEL_CONFIG_APP_MODES,
+    BlockDumper,
+    normalize_app_mode,
+)
 from difycult.core.package import load_dsl_dict
 
 LAYOUT_KEYS = ("position", "positionAbsolute", "width", "height")
 # UI/runtime-only keys dropped when a tool node is used as a shape to copy.
 _TOOL_SHAPE_DROP = ("provider_icon", "provider_icon_dark", "selected", "isInIteration", "iteration_id")
+
+
+def _normalize_prompt_file_ref(prompt_file: str) -> str:
+    raw_pf = prompt_file.strip()
+    if raw_pf.startswith("@file:"):
+        return raw_pf
+    if "/" in raw_pf or raw_pf.endswith(".prompt"):
+        ref_path = raw_pf if raw_pf.startswith("prompts/") else f"prompts/{raw_pf}"
+        return f"@file:{ref_path}"
+    return f"@file:prompts/{raw_pf}.prompt"
+
+
+def user_input_field(
+    variable: str,
+    field_type: str = "text-input",
+    *,
+    label: Optional[str] = None,
+    required: bool = True,
+    default: Any = "",
+    max_length: Optional[int] = 256,
+    options: Optional[list] = None,
+) -> dict:
+    """Build one Dify `model_config.user_input_form` entry (e.g. text-input, paragraph, select, number)."""
+    wtype = (field_type or "text-input").strip().lower()
+    meta: dict[str, Any] = {
+        "default": default,
+        "label": label or variable,
+        "required": bool(required),
+        "variable": variable,
+    }
+    if max_length is not None and wtype in ("text-input", "paragraph"):
+        meta["max_length"] = max_length
+    if options is not None or wtype == "select":
+        meta["options"] = list(options or [])
+    return {wtype: meta}
+
+
+def agent_tool(
+    tool_name: str,
+    provider_id: str,
+    *,
+    provider_name: Optional[str] = None,
+    provider_type: str = "builtin",
+    enabled: bool = True,
+    tool_label: Optional[str] = None,
+    tool_parameters: Optional[dict] = None,
+) -> dict:
+    """Build a Dify `model_config.agent_mode.tools` entry for an Agent (`agent-chat`) app."""
+    return {
+        "enabled": bool(enabled),
+        "isDeleted": False,
+        "notAuthor": False,
+        "provider_id": provider_id,
+        "provider_name": provider_name or provider_id,
+        "provider_type": provider_type,
+        "tool_label": tool_label or tool_name,
+        "tool_name": tool_name,
+        "tool_parameters": dict(tool_parameters or {}),
+    }
+
+
+def build_model_config_dsl(
+    app_name: str,
+    *,
+    mode: str = "chat",
+    model: Optional[dict] = None,
+    prompt_file: Optional[str] = None,
+    pre_prompt: str = "",
+    user_input_form: Optional[list] = None,
+    agent_tools: Optional[list] = None,
+    agent_strategy: str = "function_call",
+    max_iteration: int = 5,
+    dsl_version: str = "0.1.5",
+    description: str = "",
+    icon: Optional[str] = None,
+    opening_statement: str = "",
+    suggested_questions: Optional[list] = None,
+    features: Optional[dict] = None,
+) -> dict:
+    """Build a Dify `model_config` DSL dict for Chatbot (`chat`), Agent (`agent-chat`), or Completion (`completion`)."""
+    app_mode = normalize_app_mode(mode)
+    if app_mode not in MODEL_CONFIG_APP_MODES:
+        raise ValueError(
+            f"build_model_config_dsl() only supports model_config modes {MODEL_CONFIG_APP_MODES}, got '{mode}'"
+        )
+    default_icons = {"chat": "🤖", "agent-chat": "🕵️", "completion": "✍️"}
+    effective_model = dict(model) if isinstance(model, dict) else {
+        "completion_params": {"temperature": 0.7},
+        "mode": "chat",
+        "name": "gpt-4o-mini",
+        "provider": "openai",
+    }
+    effective_pre_prompt = _normalize_prompt_file_ref(prompt_file) if prompt_file else pre_prompt
+    is_agent = app_mode == "agent-chat"
+    mc: dict[str, Any] = {
+        "agent_mode": {
+            "enabled": is_agent,
+            "max_iteration": int(max_iteration),
+            "strategy": agent_strategy if is_agent else "react",
+            "tools": list(agent_tools or []),
+        },
+        "chat_prompt_config": {},
+        "completion_prompt_config": {},
+        "dataset_configs": {"datasets": {"datasets": []}, "retrieval_model": "multiple"},
+        "dataset_query_variable": "",
+        "external_data_tools": [],
+        "file_upload": {"enabled": False, "number_limits": 3, "allowed_file_types": ["image"]},
+        "model": effective_model,
+        "more_like_this": {"enabled": False},
+        "opening_statement": opening_statement,
+        "pre_prompt": effective_pre_prompt,
+        "prompt_type": "simple",
+        "retriever_resource": {"enabled": False},
+        "sensitive_word_avoidance": {"configs": [], "enabled": False, "type": ""},
+        "speech_to_text": {"enabled": False},
+        "suggested_questions": list(suggested_questions or []),
+        "suggested_questions_after_answer": {"enabled": False},
+        "text_to_speech": {"enabled": False, "language": "", "voice": ""},
+        "user_input_form": list(user_input_form or []),
+    }
+    if features:
+        mc.update(features)
+    return {
+        "app": {
+            "description": description,
+            "icon": icon or default_icons.get(app_mode, "🤖"),
+            "icon_background": "#FFEAD5",
+            "icon_type": "emoji",
+            "mode": app_mode,
+            "name": app_name,
+            "use_icon_as_answer_icon": False,
+        },
+        "dependencies": [],
+        "kind": "app",
+        "model_config": mc,
+        "version": dsl_version,
+    }
 
 
 # --------------------------------------------------------------------------- references
@@ -307,14 +448,7 @@ class Graph:
             raise ValueError("llm(): pass model= or create Graph(model=...)")
         n = num if isinstance(num, int) else 0
         if prompt_file is not None:
-            raw_pf = prompt_file.strip()
-            if raw_pf.startswith("@file:"):
-                prompt_template: Any = raw_pf
-            elif "/" in raw_pf or raw_pf.endswith(".prompt"):
-                ref_path = raw_pf if raw_pf.startswith("prompts/") else f"prompts/{raw_pf}"
-                prompt_template = f"@file:{ref_path}"
-            else:
-                prompt_template = f"@file:prompts/{raw_pf}.prompt"
+            prompt_template: Any = _normalize_prompt_file_ref(prompt_file)
         else:
             prompt_template = [
                 {"id": f"{self.id_prefix}-{n:04d}-0000-0000-000000000001", "role": "system", "text": system_text},
@@ -461,6 +595,9 @@ def dump_template(dsl: dict, out_path: str, sort_keys: bool = False) -> None:
     """Write the DSL. sort_keys=True orders every mapping like Dify's own exports do."""
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         yaml.dump(dsl, f, Dumper=TemplateDumper, allow_unicode=True, sort_keys=sort_keys, width=4096)
+
+
+write_template = dump_template
 
 
 def run(main: Callable[[], None], layout_path: str, description: str = "Generate template.yml.") -> None:

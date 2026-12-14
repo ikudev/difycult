@@ -100,6 +100,10 @@ def generate_llm_evals(
             happy_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=False)
             edge_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=True)
 
+        if node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"):
+            happy_inputs.setdefault("query", "Hello, please help me with a sample request.")
+            edge_inputs.setdefault("query", "hi")
+
         meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
 
         cases = [

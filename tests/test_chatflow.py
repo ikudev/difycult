@@ -224,7 +224,7 @@ Respond politely.
                 json.dump(bad_suite, f)
             r_bad_val = self.runner.invoke(app, ["e2e", "validate", "-C", wf_dir])
             self.assertNotEqual(r_bad_val.exit_code, 0)
-            self.assertIn("Chatflow case requires", r_bad_val.output)
+            self.assertIn("requires a string 'query'", r_bad_val.output)
 
             # Passing suite: N-01 single-turn + C-01 2-turn conversation chaining
             good_suite = {

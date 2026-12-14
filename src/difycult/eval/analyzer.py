@@ -5,7 +5,7 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
-from difycult.core.config import require_workflow_dir
+from difycult.core.config import MODEL_CONFIG_APP_MODES, require_workflow_dir
 
 
 def resolve_report_path(target: Optional[str] = None, workflow_dir: Optional[str] = None) -> str:
@@ -38,7 +38,12 @@ def resolve_report_path(target: Optional[str] = None, workflow_dir: Optional[str
     return os.path.join(run_dirs[0], "report.json")
 
 
-def _recommended_action(category: str, key: str, node_type: Optional[str] = None) -> tuple[str, str]:
+def _recommended_action(
+    category: str,
+    key: str,
+    node_type: Optional[str] = None,
+    app_mode: Optional[str] = None,
+) -> tuple[str, str]:
     if category == "stale_published_app":
         return (
             "Published Dify app is stale (missing expected node). Build/upload via 'difycult deploy' or ask the user to Import DSL & Publish in Dify Studio.",
@@ -54,23 +59,38 @@ def _recommended_action(category: str, key: str, node_type: Optional[str] = None
             f"Inspect node '{key}' inputs/error in the trace, add a unit regression test (difycult-test), and fix the node or template (difycult-develop).",
             "difycult-test",
         )
+    if category == "tool_assertion_mismatch":
+        return (
+            f"Agent tool assertion failed for '{key}'. Inspect agent_thoughts in case logs, refine prompts/pre_prompt.prompt or model_config.agent_mode.tools, and evaluate via 'difycult eval run'.",
+            "difycult-eval-llm",
+        )
     if category == "branch_mismatch":
         return (
             f"Unexpected branch executed ('{key}'). Check if-else / question-classifier conditions and edge handles in template.yml.",
             "difycult-develop",
         )
     if category == "output_assertion_mismatch":
+        if app_mode in MODEL_CONFIG_APP_MODES:
+            return (
+                f"Output mismatch on '{key}'. Refine prompts/pre_prompt.prompt and evaluate via 'difycult eval run' (difycult-eval-llm).",
+                "difycult-eval-llm",
+            )
         return (
-            f"Check End output mapping or upstream Code/LLM logic affecting '{key}', or check for LLM nondeterminism across reruns.",
+            f"Check End/Answer output mapping or upstream Code/LLM logic affecting '{key}', or check for LLM nondeterminism across reruns.",
             "difycult-develop",
         )
     return (
-        "Check .env API credentials, Dify base URL, Start input schema, or runner exception details.",
+        "Check .env API credentials, Dify base URL, Start/user_input_form schema, or runner exception details.",
         "difycult-eval-workflow",
     )
 
 
-def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _classify_case(
+    case_record: Dict[str, Any],
+    detail: Optional[Dict[str, Any]],
+    *,
+    app_mode: Optional[str] = None,
+) -> Dict[str, Any]:
     failures = [str(f) for f in (case_record.get("failures") or [])]
     node_execs = (detail or {}).get("node_executions") or []
 
@@ -91,6 +111,10 @@ def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]
             break
 
     stale_hit = next((f for f in failures if "did not run" in f), None)
+    tool_hit = next(
+        (f for f in failures if "was not called" in f or "was called but should not have" in f),
+        None,
+    )
     branch_hit = next((f for f in failures if "ran but should not have" in f), None)
     output_hit = next(
         (
@@ -110,6 +134,9 @@ def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]
     elif first_failing_node is not None:
         category = "node_error"
         key = str(first_failing_node.get("title") or first_failing_node.get("node_id") or "unknown_node")
+    elif tool_hit:
+        category = "tool_assertion_mismatch"
+        key = tool_hit.split("'")[1] if "'" in tool_hit else "unknown_tool"
     elif branch_hit:
         category = "branch_mismatch"
         key = branch_hit.split("'")[1] if "'" in branch_hit else "unexpected_branch"
@@ -121,7 +148,7 @@ def _classify_case(case_record: Dict[str, Any], detail: Optional[Dict[str, Any]]
         key = (failures[0].split(":", 1)[0] if failures else "unknown_error")[:60]
 
     node_type = str(first_failing_node.get("node_type") or "").lower() if first_failing_node else None
-    action, skill = _recommended_action(category, key, node_type=node_type)
+    action, skill = _recommended_action(category, key, node_type=node_type, app_mode=app_mode)
     return {
         "case_id": case_record.get("case_id"),
         "description": case_record.get("description", ""),
@@ -169,7 +196,7 @@ def analyze_run(target: Optional[str] = None, workflow_dir: Optional[str] = None
             except Exception:
                 detail = None
 
-        classified = _classify_case(rec, detail)
+        classified = _classify_case(rec, detail, app_mode=report.get("app_mode"))
         failing_cases.append(classified)
 
         ckey = (classified["category"], classified["cluster_key"])

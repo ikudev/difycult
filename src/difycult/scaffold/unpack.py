@@ -10,6 +10,7 @@ from difycult.core.config import (
     BlockDumper,
     get_workflow_dir,
     get_workflow_name,
+    is_model_config_dsl,
     resolve_dist_dir,
 )
 from difycult.core.package import (
@@ -17,7 +18,10 @@ from difycult.core.package import (
     load_dify_source,
     slugify_workflow_name,
 )
-from difycult.llm.dotprompt import dify_llm_node_to_dotprompt
+from difycult.llm.dotprompt import (
+    dify_llm_node_to_dotprompt,
+    dify_model_config_to_dotprompt,
+)
 
 # Optional overrides: Code node title -> file slug (e.g. "Pre-Process": "preprocess")
 TITLE_SLUG_MAP: dict = {}
@@ -96,6 +100,11 @@ def _existing_prompt_map(template_path: str) -> dict:
                 parts = text[len("@file:"):].strip().split("/")
                 if len(parts) >= 3 and parts[1]:
                     mapping.setdefault((nid, "legacy_slug"), parts[1])
+    mc = doc.get("model_config")
+    if isinstance(mc, dict):
+        pre = mc.get("pre_prompt")
+        if isinstance(pre, str) and pre.startswith("@file:"):
+            mapping["model_config"] = pre[len("@file:"):].strip()
     return mapping
 
 
@@ -130,7 +139,27 @@ def extract_prompts_in_dsl(
     existing_map = existing_prompt_map or {}
     wf = dsl_copy.get("workflow")
     if not isinstance(wf, dict):
-        return 0, []
+        mc = dsl_copy.get("model_config")
+        if not isinstance(mc, dict):
+            return 0, []
+        if only_node_ids is not None and "model_config" not in only_node_ids:
+            return 0, []
+        pre = mc.get("pre_prompt")
+        if isinstance(pre, str) and pre.startswith("@file:"):
+            return 0, []
+        if not isinstance(pre, str):
+            return 0, []
+        if not pre.strip() and mc.get("prompt_type", "simple") != "simple":
+            return 0, []
+        app_mode = str((dsl_copy.get("app") or {}).get("mode") or "chat").strip().lower()
+        rel_path = existing_map.get("model_config") or "prompts/pre_prompt.prompt"
+        abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        dotprompt_content = dify_model_config_to_dotprompt(mc, app_mode=app_mode)
+        with open(abs_path, "w", encoding="utf-8") as pf:
+            pf.write(dotprompt_content)
+        mc["pre_prompt"] = f"@file:{rel_path}"
+        return 1, [rel_path]
 
     nodes = (wf.get("graph") or {}).get("nodes") or []
     llm_idx = 0
@@ -207,70 +236,84 @@ def _unpack_dsl_dict(
     workflow_dir = os.path.abspath(workflow_dir)
     wf_name = get_workflow_name(workflow_dir)
     resolved_dist = resolve_dist_dir(dist_dir, workflow_dir=workflow_dir)
-    nodes_dir = os.path.join(workflow_dir, "nodes")
-    tests_dir = os.path.join(workflow_dir, "tests")
     e2e_dir = os.path.join(workflow_dir, "e2e")
     template_path = os.path.join(workflow_dir, "template.yml")
+    is_mc = is_model_config_dsl(dsl_copy)
+    app_mode = str((dsl_copy.get("app") or {}).get("mode") or "workflow").strip().lower()
 
     os.makedirs(resolved_dist, exist_ok=True)
-    os.makedirs(nodes_dir, exist_ok=True)
-    os.makedirs(tests_dir, exist_ok=True)
     os.makedirs(os.path.join(e2e_dir, "input"), exist_ok=True)
     os.makedirs(os.path.join(e2e_dir, "output"), exist_ok=True)
 
-    for path, content in [
-        (os.path.join(workflow_dir, ".gitignore"), DEFAULT_GITIGNORE),
-        (os.path.join(nodes_dir, "__init__.py"), NODES_INIT_CODE),
-        (os.path.join(tests_dir, "__init__.py"), '"""Workflow unit tests."""\n'),
-    ]:
-        if not os.path.isfile(path):
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(content)
-
-    wf = dsl_copy.get("workflow")
-    if not isinstance(wf, dict):
-        app_mode = (dsl_copy.get("app") or {}).get("mode", "unknown")
-        print(f"[unpack] Warning: app mode '{app_mode}' has no workflow graph; unpacking template.yml without nodes.")
-        wf = {}
+    _gitignore_path = os.path.join(workflow_dir, ".gitignore")
+    if not os.path.isfile(_gitignore_path):
+        with open(_gitignore_path, "w", encoding="utf-8") as f:
+            f.write(DEFAULT_GITIGNORE)
 
     existing_map = _existing_node_map(template_path)
     existing_prompts = _existing_prompt_map(template_path)
     idx = 0
-    for node in (wf.get("graph") or {}).get("nodes", []):
-        data = node.get("data") or {}
-        if data.get("type") != "code":
-            continue
-        idx += 1
-        nid, title, code_str = str(node.get("id", "")), data.get("title", f"code_{idx}"), data.get("code", "")
-        rel_path = existing_map.get(nid) or f"nodes/n{idx}_{_slugify(title, nid)}.py"
-        mod_name = os.path.splitext(os.path.basename(rel_path))[0]
-
-        if not code_str.startswith("@file:"):
-            py_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
-            with open(py_path, "w", encoding="utf-8") as f:
-                f.write("\n".join(l.rstrip() for l in code_str.splitlines()).strip() + "\n")
-        data["code"] = f"@file:{rel_path}"
-
-        ut_path = os.path.join(tests_dir, f"test_{mod_name}.py")
-        if not os.path.isfile(ut_path):
-            with open(ut_path, "w", encoding="utf-8") as f:
-                f.write(
-                    f'"""Unit tests for {title} ({rel_path})."""\nimport unittest\nfrom nodes.{mod_name} import main\n\n\n'
-                    f"class Test_{mod_name}(unittest.TestCase):\n    def test_callable(self):\n        self.assertTrue(callable(main))\n\n\n"
-                    'if __name__ == "__main__":\n    unittest.main()\n'
-                )
-
-    llm_count, prompt_files = extract_prompts_in_dsl(
-        workflow_dir,
-        dsl_copy,
-        existing_prompt_map=existing_prompts,
-    )
-
+    wf = dsl_copy.get("workflow")
     env_names = []
-    for ev in wf.get("environment_variables") or []:
-        if isinstance(ev, dict) and ev.get("name"):
-            env_names.append(ev["name"])
-            ev["value"] = ""
+
+    if is_mc:
+        os.makedirs(os.path.join(workflow_dir, "prompts"), exist_ok=True)
+        llm_count, prompt_files = extract_prompts_in_dsl(
+            workflow_dir,
+            dsl_copy,
+            existing_prompt_map=existing_prompts,
+        )
+    else:
+        nodes_dir = os.path.join(workflow_dir, "nodes")
+        tests_dir = os.path.join(workflow_dir, "tests")
+        os.makedirs(nodes_dir, exist_ok=True)
+        os.makedirs(tests_dir, exist_ok=True)
+        for path, content in [
+            (os.path.join(nodes_dir, "__init__.py"), NODES_INIT_CODE),
+            (os.path.join(tests_dir, "__init__.py"), '"""Workflow unit tests."""\n'),
+        ]:
+            if not os.path.isfile(path):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(content)
+
+        if not isinstance(wf, dict):
+            print(f"[unpack] Warning: app mode '{app_mode}' has no workflow graph; unpacking template.yml without nodes.")
+            wf = {}
+
+        for node in (wf.get("graph") or {}).get("nodes", []):
+            data = node.get("data") or {}
+            if data.get("type") != "code":
+                continue
+            idx += 1
+            nid, title, code_str = str(node.get("id", "")), data.get("title", f"code_{idx}"), data.get("code", "")
+            rel_path = existing_map.get(nid) or f"nodes/n{idx}_{_slugify(title, nid)}.py"
+            mod_name = os.path.splitext(os.path.basename(rel_path))[0]
+
+            if not code_str.startswith("@file:"):
+                py_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+                with open(py_path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(l.rstrip() for l in code_str.splitlines()).strip() + "\n")
+            data["code"] = f"@file:{rel_path}"
+
+            ut_path = os.path.join(tests_dir, f"test_{mod_name}.py")
+            if not os.path.isfile(ut_path):
+                with open(ut_path, "w", encoding="utf-8") as f:
+                    f.write(
+                        f'"""Unit tests for {title} ({rel_path})."""\nimport unittest\nfrom nodes.{mod_name} import main\n\n\n'
+                        f"class Test_{mod_name}(unittest.TestCase):\n    def test_callable(self):\n        self.assertTrue(callable(main))\n\n\n"
+                        'if __name__ == "__main__":\n    unittest.main()\n'
+                    )
+
+        llm_count, prompt_files = extract_prompts_in_dsl(
+            workflow_dir,
+            dsl_copy,
+            existing_prompt_map=existing_prompts,
+        )
+
+        for ev in wf.get("environment_variables") or []:
+            if isinstance(ev, dict) and ev.get("name"):
+                env_names.append(ev["name"])
+                ev["value"] = ""
 
     with open(template_path, "w", encoding="utf-8") as f:
         yaml.dump(dsl_copy, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
@@ -290,11 +333,19 @@ def _unpack_dsl_dict(
         with open(os.path.join(workflow_dir, ".env"), "w", encoding="utf-8") as f:
             f.write(env_text)
     if not os.path.isfile(os.path.join(e2e_dir, "testcases.json")):
+        tc_payload = {
+            "workflow": wf_name,
+            **({"app_mode": app_mode} if app_mode and app_mode != "workflow" else {}),
+            "cases": [],
+        }
         with open(os.path.join(e2e_dir, "testcases.json"), "w", encoding="utf-8") as f:
-            f.write(json.dumps({"workflow": wf_name, "cases": []}, ensure_ascii=False, indent=2) + "\n")
+            f.write(json.dumps(tc_payload, ensure_ascii=False, indent=2) + "\n")
 
-    prompt_note = f", {len(prompt_files)} LLM prompt file(s)" if llm_count else ""
-    print(f"[unpack] Unpacked {idx} code node(s){prompt_note} from {source_label} -> {workflow_dir}")
+    if is_mc:
+        print(f"[unpack] Unpacked {app_mode} app, {len(prompt_files)} prompt file(s) from {source_label} -> {workflow_dir}")
+    else:
+        prompt_note = f", {len(prompt_files)} LLM prompt file(s)" if llm_count else ""
+        print(f"[unpack] Unpacked {idx} code node(s){prompt_note} from {source_label} -> {workflow_dir}")
     return workflow_dir
 
 

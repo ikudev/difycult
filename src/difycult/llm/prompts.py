@@ -7,11 +7,17 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from difycult.core.config import BlockDumper, require_workflow_dir
+from difycult.core.config import (
+    BlockDumper,
+    extract_user_input_form_vars,
+    is_model_config_dsl,
+    require_workflow_dir,
+)
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
     dotprompt_model_to_dify,
+    extract_template_vars_and_env,
     parse_dotprompt_source,
     render_dotprompt_messages,
 )
@@ -120,6 +126,152 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
     template_path = find_template_file(wf_dir)
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
+
+    if is_model_config_dsl(dsl) and isinstance(dsl.get("model_config"), dict):
+        mc = dsl["model_config"]
+        app_block = dsl.get("app") or {}
+        app_mode = str(app_block.get("mode") or "chat").strip().lower()
+        title = str(app_block.get("name") or "").strip() or "Pre-Prompt"
+        pre = mc.get("pre_prompt")
+        dsl_model = mc.get("model") if isinstance(mc.get("model"), dict) else {}
+
+        if isinstance(pre, str) and pre.startswith("@file:"):
+            rel = pre[len("@file:"):].strip()
+            slug = os.path.splitext(os.path.basename(rel))[0] or "pre_prompt"
+            abs_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+
+            dp_info: Dict[str, Any] = {}
+            dp_error: Optional[str] = None
+            prompt_source = ""
+            missing_files: List[str] = []
+
+            if not os.path.isfile(abs_path):
+                prompt_status = "missing_file"
+                missing_files.append(rel)
+            else:
+                with open(abs_path, encoding="utf-8") as pf:
+                    prompt_source = pf.read()
+                try:
+                    dp_info = parse_dotprompt_source(prompt_source, source_name=rel)
+                    prompt_status = "extracted"
+                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                    prompt_status = "invalid"
+                    dp_error = str(exc)
+
+            eff_model = dict(dsl_model)
+            if dp_info:
+                eff_model = dotprompt_model_to_dify(
+                    dp_info.get("model"),
+                    eff_model,
+                    dify_provider=dp_info.get("dify_provider"),
+                    dify_mode=dp_info.get("dify_mode"),
+                    dp_config=dp_info.get("config"),
+                )
+
+            input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+            eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+            return [
+                {
+                    "node_id": "model_config",
+                    "source_kind": "model_config",
+                    "app_mode": app_mode,
+                    "title": title,
+                    "slug": slug,
+                    "prompt_format": "dotprompt",
+                    "prompt_status": prompt_status,
+                    "prompt_file": rel,
+                    "prompt_source": prompt_source,
+                    "dotprompt": dp_info,
+                    "dotprompt_error": dp_error,
+                    "dotprompt_model": dp_info.get("model"),
+                    "input_schema": dp_info.get("input_schema"),
+                    "input_default": dp_info.get("input_default"),
+                    "output_format": dp_info.get("output_format"),
+                    "missing_files": missing_files,
+                    "messages": [
+                        {
+                            "role": "dotprompt",
+                            "source": pre,
+                            "file_rel": rel,
+                            "text": (dp_info.get("parsed").template if dp_info.get("parsed") else prompt_source),
+                        }
+                    ],
+                    "placeholders": input_vars,
+                    "input_vars": input_vars,
+                    "model": eff_model,
+                    "structured_output_enabled": False,
+                    "structured_output_schema": None,
+                    "eval_rel_path": eval_rel,
+                    "eval_path": eval_path,
+                    "eval_status": eval_status,
+                    "eval_case_count": eval_case_count,
+                }
+            ]
+
+        pre_text = str(pre) if isinstance(pre, str) else ""
+        slug = "pre_prompt"
+        role = "system" if app_mode in ("chat", "agent-chat") else "user"
+        placeholders: List[Dict[str, Any]] = []
+        seen_aliases: set[str] = set()
+        for fv in extract_user_input_form_vars(mc):
+            var_name = str(fv.get("variable") or "")
+            if var_name and var_name not in seen_aliases:
+                seen_aliases.add(var_name)
+                placeholders.append(
+                    {
+                        "root": var_name,
+                        "var": var_name,
+                        "selector": var_name,
+                        "token": f"{{{{{var_name}}}}}",
+                        "alias": var_name,
+                        "is_env": False,
+                    }
+                )
+        tvars, _, _ = extract_template_vars_and_env(pre_text.replace("{{#context#}}", ""))
+        for tvar in tvars:
+            if tvar not in seen_aliases:
+                seen_aliases.add(tvar)
+                placeholders.append(
+                    {
+                        "root": tvar,
+                        "var": tvar,
+                        "selector": tvar,
+                        "token": f"{{{{{tvar}}}}}",
+                        "alias": tvar,
+                        "is_env": False,
+                    }
+                )
+        eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+        return [
+            {
+                "node_id": "model_config",
+                "source_kind": "model_config",
+                "app_mode": app_mode,
+                "title": title,
+                "slug": slug,
+                "prompt_format": "inline",
+                "prompt_status": "inline",
+                "prompt_file": None,
+                "prompt_source": None,
+                "dotprompt": {},
+                "dotprompt_error": None,
+                "dotprompt_model": None,
+                "input_schema": None,
+                "input_default": None,
+                "output_format": None,
+                "missing_files": [],
+                "messages": [{"role": role, "source": "inline", "file_rel": None, "text": pre_text}],
+                "placeholders": placeholders,
+                "input_vars": list(placeholders),
+                "model": dsl_model,
+                "structured_output_enabled": False,
+                "structured_output_schema": None,
+                "eval_rel_path": eval_rel,
+                "eval_path": eval_path,
+                "eval_status": eval_status,
+                "eval_case_count": eval_case_count,
+            }
+        ]
 
     nodes_raw = ((dsl.get("workflow") or {}).get("graph") or {}).get("nodes") or []
     results: List[Dict[str, Any]] = []
@@ -399,11 +551,20 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
             raise ValueError(
                 f"Invalid Dotprompt file '{node_info.get('prompt_file')}': {node_info['dotprompt_error']}"
             )
-        return render_dotprompt_messages(
+        rendered = render_dotprompt_messages(
             node_info["prompt_source"],
             inputs,
             source_name=node_info.get("prompt_file"),
         )
+        if (
+            node_info.get("source_kind") == "model_config"
+            and node_info.get("app_mode") in ("chat", "agent-chat")
+            and isinstance(inputs, dict)
+            and "query" in inputs
+            and not any(m.get("role") == "user" for m in rendered)
+        ):
+            rendered.append({"role": "user", "text": str(inputs["query"])})
+        return rendered
 
     input_map: Dict[str, Any] = inputs if isinstance(inputs, dict) else {"input": inputs}
     lookup: Dict[str, str] = {}
@@ -438,4 +599,11 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
         for token, val in lookup.items():
             text = text.replace(token, val)
         rendered.append({"role": msg.get("role", "user"), "text": text})
+    if (
+        node_info.get("source_kind") == "model_config"
+        and node_info.get("app_mode") in ("chat", "agent-chat")
+        and "query" in input_map
+        and not any(m.get("role") == "user" for m in rendered)
+    ):
+        rendered.append({"role": "user", "text": str(input_map["query"])})
     return rendered

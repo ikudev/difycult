@@ -18,7 +18,7 @@ from typing import List, Optional
 import yaml
 
 from difycult import __version__
-from difycult.core.config import load_workflow_env
+from difycult.core.config import CHAT_API_MODES, load_workflow_env, normalize_app_mode
 
 USER_AGENT = f"difycult-e2e/{__version__}"
 MAX_LOGGED_CHARS = 4000  # per node input/output value kept in the case log
@@ -101,11 +101,12 @@ def prepare_files(raw_files, base_url, api_key, user, dry_run, workflow_dir, e2e
 
 
 def _detect_app_mode(suite: dict, workflow_dir: str) -> str:
-    explicit = str(suite.get("app_mode") or suite.get("mode") or "").strip().lower()
-    if explicit in ("advanced-chat", "chatflow"):
-        return "advanced-chat"
-    if explicit == "workflow":
-        return "workflow"
+    explicit = suite.get("app_mode") or suite.get("mode")
+    if explicit:
+        try:
+            return normalize_app_mode(str(explicit))
+        except ValueError:
+            pass
     for fname in ("template.yml", "workflow.t.yml"):
         cand = os.path.join(workflow_dir, fname)
         if os.path.isfile(cand):
@@ -113,11 +114,12 @@ def _detect_app_mode(suite: dict, workflow_dir: str) -> str:
                 with open(cand, encoding="utf-8") as f:
                     doc = yaml.safe_load(f) or {}
                 if isinstance(doc, dict):
-                    mode = str((doc.get("app") or {}).get("mode") or "").strip().lower()
-                    if mode in ("advanced-chat", "chatflow"):
-                        return "advanced-chat"
+                    mode = (doc.get("app") or {}).get("mode")
                     if mode:
-                        return mode
+                        try:
+                            return normalize_app_mode(str(mode))
+                        except ValueError:
+                            return str(mode).strip().lower()
             except Exception:
                 pass
             break
@@ -165,7 +167,7 @@ def run_chatflow_turn(
     conversation_id: str = "",
     files: Optional[list] = None,
 ):
-    """Execute one Chatflow turn via `POST /v1/chat-messages` in streaming mode."""
+    """Execute one Chatflow / Chatbot / Agent turn via `POST /v1/chat-messages` in streaming mode."""
     payload = {
         "query": query,
         "inputs": inputs or {},
@@ -188,6 +190,11 @@ def run_chatflow_turn(
     finished = None
     nodes = []
     answer_chunks: list[str] = []
+    agent_thoughts: list[dict] = []
+    tools_used: list[str] = []
+    seen_tools: set[str] = set()
+    saw_message_end = False
+    started = time.time()
 
     with _urlopen(req, timeout=timeout) as resp:
         for raw in resp:
@@ -199,13 +206,23 @@ def run_chatflow_turn(
             except json.JSONDecodeError:
                 continue
             conv_id = event.get("conversation_id") or conv_id
-            msg_id = event.get("message_id") or msg_id
+            msg_id = event.get("message_id") or event.get("id") or msg_id
             run_id = event.get("workflow_run_id") or run_id
             kind = event.get("event")
-            if kind == "message":
+            if kind in ("message", "agent_message"):
                 answer_chunks.append(str(event.get("answer") or ""))
             elif kind == "message_replace":
                 answer_chunks = [str(event.get("answer") or "")]
+            elif kind == "agent_thought":
+                agent_thoughts.append(event)
+                raw_tool = str(event.get("tool") or "")
+                for part in raw_tool.split(";"):
+                    tname = part.strip()
+                    if tname and tname not in seen_tools:
+                        seen_tools.add(tname)
+                        tools_used.append(tname)
+            elif kind == "message_end":
+                saw_message_end = True
             elif kind == "node_finished":
                 nodes.append(event.get("data") or {})
             elif kind == "workflow_finished":
@@ -215,8 +232,8 @@ def run_chatflow_turn(
 
     full_answer = "".join(answer_chunks)
     if finished is None:
-        if answer_chunks or msg_id:
-            finished = {"status": "succeeded", "outputs": {}}
+        if answer_chunks or msg_id or saw_message_end:
+            finished = {"status": "succeeded", "elapsed_time": round(time.time() - started, 4), "outputs": {}}
         else:
             raise RuntimeError("stream ended without workflow_finished or message")
 
@@ -225,7 +242,79 @@ def run_chatflow_turn(
     outputs.setdefault("answer", full_answer)
     finished["outputs"] = outputs
     finished["answer"] = full_answer
+    if agent_thoughts:
+        finished["agent_thoughts"] = agent_thoughts
+    if tools_used:
+        finished["tools_used"] = tools_used
     return conv_id, msg_id, run_id, finished, nodes
+
+
+run_chat_turn = run_chatflow_turn
+
+
+def run_completion(
+    base_url,
+    api_key,
+    inputs: dict,
+    user: str,
+    timeout: int,
+    files: Optional[list] = None,
+):
+    """Execute one Completion request via `POST /v1/completion-messages` in streaming mode."""
+    payload: dict = {
+        "inputs": inputs or {},
+        "response_mode": "streaming",
+        "user": user,
+    }
+    if files:
+        payload["files"] = files
+
+    req = urllib.request.Request(
+        f"{base_url}/completion-messages",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": USER_AGENT},
+    )
+    msg_id = None
+    answer_chunks: list[str] = []
+    saw_message_end = False
+    metadata = None
+    started = time.time()
+
+    with _urlopen(req, timeout=timeout) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8").strip()
+            if not line.startswith("data:"):
+                continue
+            try:
+                event = json.loads(line[5:].strip())
+            except json.JSONDecodeError:
+                continue
+            msg_id = event.get("message_id") or event.get("id") or msg_id
+            kind = event.get("event")
+            if kind == "message":
+                answer_chunks.append(str(event.get("answer") or ""))
+            elif kind == "message_replace":
+                answer_chunks = [str(event.get("answer") or "")]
+            elif kind == "message_end":
+                saw_message_end = True
+                if isinstance(event.get("metadata"), dict):
+                    metadata = event.get("metadata")
+            elif kind == "error":
+                raise RuntimeError(f"stream error: {event.get('code')} {event.get('message')}")
+
+    full_answer = "".join(answer_chunks)
+    if not (saw_message_end or answer_chunks or msg_id):
+        raise RuntimeError("stream ended without message or message_end")
+
+    finished = {
+        "status": "succeeded",
+        "answer": full_answer,
+        "outputs": {"answer": full_answer},
+        "metadata": metadata,
+        "elapsed_time": round(time.time() - started, 4),
+    }
+    return msg_id, finished
 
 
 # --------------------------------------------------------------------------- assertions
@@ -345,6 +434,13 @@ def evaluate(case, finished, nodes):
     for title in case.get("expect_nodes_absent", []):
         if title in ran:
             failures.append(f"node '{title}' ran but should not have")
+    used_tools = set(finished.get("tools_used") or [])
+    for tool_name in case.get("expect_tools", []):
+        if tool_name not in used_tools:
+            failures.append(f"tool '{tool_name}' was not called")
+    for tool_name in case.get("expect_tools_absent", []):
+        if tool_name in used_tools:
+            failures.append(f"tool '{tool_name}' was called but should not have")
     return failures
 
 
@@ -397,12 +493,22 @@ def _normalize_chatflow_turns(case: dict) -> tuple[list[dict], bool]:
                     if "expect_nodes_absent" in t
                     else (case.get("expect_nodes_absent", []) if idx == last_idx else [])
                 ),
+                "expect_tools": (
+                    t.get("expect_tools")
+                    if "expect_tools" in t
+                    else (case.get("expect_tools", []) if idx == last_idx else [])
+                ),
+                "expect_tools_absent": (
+                    t.get("expect_tools_absent")
+                    if "expect_tools_absent" in t
+                    else (case.get("expect_tools_absent", []) if idx == last_idx else [])
+                ),
             }
             normalized.append(turn_obj)
         return normalized, True
 
     if not isinstance(case.get("query"), str):
-        raise ValueError("Chatflow case requires a string 'query' or non-empty 'turns' list")
+        raise ValueError("Chatflow/Chat/Agent case requires a string 'query' or non-empty 'turns' list")
     return [
         {
             "query": case["query"],
@@ -411,6 +517,8 @@ def _normalize_chatflow_turns(case: dict) -> tuple[list[dict], bool]:
             "expected": case.get("expected", {}),
             "expect_nodes": case.get("expect_nodes", []),
             "expect_nodes_absent": case.get("expect_nodes_absent", []),
+            "expect_tools": case.get("expect_tools", []),
+            "expect_tools_absent": case.get("expect_tools_absent", []),
         }
     ], False
 
@@ -457,17 +565,40 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
         return 2
 
     app_mode = _detect_app_mode(suite, workflow_dir)
-    is_chatflow = app_mode == "advanced-chat"
+    is_chat_api = app_mode in CHAT_API_MODES
+    is_completion = app_mode == "completion"
 
     base_url = os.environ.get("DIFY_BASE_URL", "https://api.dify.ai/v1").rstrip("/")
-    api_key = (
-        os.environ.get("DIFY_WORKFLOW_API_KEY")
-        or os.environ.get("DIFY_CHATFLOW_API_KEY")
-        or os.environ.get("DIFY_APP_API_KEY")
-        or ""
-    ).strip()
+    mode_key_var = {
+        "advanced-chat": "DIFY_CHATFLOW_API_KEY",
+        "chat": "DIFY_CHAT_API_KEY",
+        "agent-chat": "DIFY_AGENT_API_KEY",
+        "completion": "DIFY_COMPLETION_API_KEY",
+    }.get(app_mode)
+    candidate_keys = [
+        k
+        for k in (
+            mode_key_var,
+            "DIFY_WORKFLOW_API_KEY",
+            "DIFY_CHATFLOW_API_KEY",
+            "DIFY_CHAT_API_KEY",
+            "DIFY_AGENT_API_KEY",
+            "DIFY_COMPLETION_API_KEY",
+            "DIFY_APP_API_KEY",
+        )
+        if k
+    ]
+    api_key = ""
+    for k in candidate_keys:
+        val = (os.environ.get(k) or "").strip()
+        if val:
+            api_key = val
+            break
     if not api_key and not args.dry_run:
-        print("[ERROR] DIFY_WORKFLOW_API_KEY (or DIFY_CHATFLOW_API_KEY / DIFY_APP_API_KEY) is not set (workflow .env)")
+        print(
+            "[ERROR] App API key is not set (checked "
+            f"{', '.join(dict.fromkeys(candidate_keys))} in .env / shell)"
+        )
         return 2
 
     run_dir = os.path.join(output_dir, "run_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
@@ -480,7 +611,7 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
         started = time.time()
         record = {"case_id": cid, "description": case.get("description", "")}
         try:
-            if is_chatflow:
+            if is_chat_api:
                 turns, is_multi_turn = _normalize_chatflow_turns(case)
                 prepared_turns = [
                     (
@@ -517,6 +648,8 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                 conv_id = str(case.get("conversation_id") or "")
                 all_failures: list[str] = []
                 all_node_execs: list[dict] = []
+                all_thoughts: list[dict] = []
+                all_tools: list[str] = []
                 turn_details: list[dict] = []
                 total_elapsed = 0.0
                 last_msg_id = None
@@ -524,7 +657,7 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                 last_finished: dict = {}
 
                 for idx, (turn, t_inputs, t_files) in enumerate(prepared_turns, 1):
-                    ret_conv_id, msg_id, run_id, finished, nodes = run_chatflow_turn(
+                    ret_conv_id, msg_id, run_id, finished, nodes = run_chat_turn(
                         base_url,
                         api_key,
                         turn["query"],
@@ -550,23 +683,29 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
 
                     t_execs = _trim_node_executions(nodes, turn=idx if is_multi_turn else None)
                     all_node_execs.extend(t_execs)
-                    turn_details.append(
-                        {
-                            "turn": idx,
-                            "query": turn["query"],
-                            "request_inputs": t_inputs,
-                            "conversation_id": conv_id,
-                            "message_id": msg_id,
-                            "workflow_run_id": run_id,
-                            "status": finished.get("status"),
-                            "error": finished.get("error"),
-                            "elapsed_time": finished.get("elapsed_time"),
-                            "answer": finished.get("answer"),
-                            "outputs": finished.get("outputs"),
-                            "passed": not t_failures,
-                            "failures": t_failures,
-                        }
-                    )
+                    for th in finished.get("agent_thoughts") or []:
+                        all_thoughts.append({"turn": idx, **th} if is_multi_turn else th)
+                    for tl in finished.get("tools_used") or []:
+                        if tl not in all_tools:
+                            all_tools.append(tl)
+                    turn_entry = {
+                        "turn": idx,
+                        "query": turn["query"],
+                        "request_inputs": t_inputs,
+                        "conversation_id": conv_id,
+                        "message_id": msg_id,
+                        "workflow_run_id": run_id,
+                        "status": finished.get("status"),
+                        "error": finished.get("error"),
+                        "elapsed_time": finished.get("elapsed_time"),
+                        "answer": finished.get("answer"),
+                        "outputs": finished.get("outputs"),
+                        "passed": not t_failures,
+                        "failures": t_failures,
+                    }
+                    if finished.get("tools_used"):
+                        turn_entry["tools_used"] = finished["tools_used"]
+                    turn_details.append(turn_entry)
 
                 record.update(
                     passed=not all_failures,
@@ -580,10 +719,65 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                     answer=last_finished.get("answer"),
                     outputs=last_finished.get("outputs"),
                 )
+                if all_tools:
+                    record["tools_used"] = all_tools
                 detail = {
                     **record,
                     "turns": turn_details,
                     "node_executions": all_node_execs,
+                }
+                if all_thoughts:
+                    detail["agent_thoughts"] = all_thoughts
+                with open(os.path.join(run_dir, f"{cid}.json"), "w", encoding="utf-8") as f:
+                    json.dump(detail, f, ensure_ascii=False, indent=2, default=str)
+            elif is_completion:
+                inputs = prepare_inputs(
+                    case.get("inputs"),
+                    base_url,
+                    api_key,
+                    args.user,
+                    args.dry_run,
+                    workflow_dir,
+                    e2e_dir,
+                    input_dir,
+                )
+                c_files = prepare_files(
+                    case.get("files"),
+                    base_url,
+                    api_key,
+                    args.user,
+                    args.dry_run,
+                    workflow_dir,
+                    e2e_dir,
+                    input_dir,
+                )
+                if args.dry_run:
+                    print(f"[DRY ] {cid}: inputs OK ({', '.join(inputs) or 'none'})")
+                    results.append({**record, "passed": True, "dry_run": True})
+                    continue
+                msg_id, finished = run_completion(
+                    base_url,
+                    api_key,
+                    inputs,
+                    args.user,
+                    args.timeout,
+                    files=c_files,
+                )
+                failures = evaluate(case, finished, [])
+                record.update(
+                    passed=not failures,
+                    failures=failures,
+                    message_id=msg_id,
+                    status=finished.get("status"),
+                    error=finished.get("error"),
+                    elapsed_time=finished.get("elapsed_time"),
+                    answer=finished.get("answer"),
+                    outputs=finished.get("outputs"),
+                )
+                detail = {
+                    **record,
+                    "request_inputs": inputs,
+                    "node_executions": [],
                 }
                 with open(os.path.join(run_dir, f"{cid}.json"), "w", encoding="utf-8") as f:
                     json.dump(detail, f, ensure_ascii=False, indent=2, default=str)

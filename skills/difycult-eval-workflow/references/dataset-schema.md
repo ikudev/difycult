@@ -53,13 +53,16 @@
 - **`expect_nodes`**: node `title` strings that must have run and succeeded.
 - **`expect_nodes_absent`**: node `title` strings that must not have executed.
 
-## Chatflow (`app.mode: advanced-chat`) schema
+## Conversational (`advanced-chat`, `chat`, `agent-chat`) & Completion (`completion`) schemas
 
-When `app_mode` in `testcases.json` (or `app.mode` in `template.yml`) is `"advanced-chat"`, `e2e_runner` posts to `POST /v1/chat-messages`:
+When `app_mode` in `testcases.json` (or `app.mode` in `template.yml`) is `"advanced-chat"`, `"chat"`, or `"agent-chat"`, `e2e_runner` posts to `POST /v1/chat-messages`:
 
 - **Single-turn case:** set top-level `"query": "..."` (and optional `"inputs"`, `"files"`, `"conversation_id"`).
 - **Multi-turn case:** set `"turns": [{"query": "Turn 1...", "expected": {"answer": {"contains": "..."}}}, {"query": "Turn 2...", ...}]`. `conversation_id` from turn 1 is automatically passed to turn 2+.
 - **`expected.answer`**: asserts against the streamed assistant response text using any matcher operator (`eq`, `contains`, `regex`, `type`, `len_gte`, etc.).
+- **`expect_tools` / `expect_tools_absent`** *(Agent `agent-chat`)*: assert which `agent_thought.tool` names must (or must not) be called.
+
+When `app_mode` is `"completion"`, `e2e_runner` posts `"inputs"` (and optional `"files"`) to `POST /v1/completion-messages` and evaluates **`expected.answer`** (or `expected.outputs.answer`).
 
 ## Hygiene
 

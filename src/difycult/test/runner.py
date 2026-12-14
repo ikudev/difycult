@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from difycult.core.config import load_workflow_env, require_workflow_dir
+from difycult.core.config import is_model_config_dsl, load_workflow_env, require_workflow_dir
 
 
 def find_template_file(wf_dir: str) -> str:
@@ -168,6 +168,16 @@ def run_unit_tests(
     wf_dir = require_workflow_dir(workflow_dir)
     tests_dir = os.path.join(wf_dir, "tests")
     if not os.path.isdir(tests_dir):
+        if not nodes:
+            for fname in ("template.yml", "workflow.t.yml"):
+                cand = os.path.join(wf_dir, fname)
+                if os.path.isfile(cand):
+                    with open(cand, encoding="utf-8") as f:
+                        dsl = yaml.safe_load(f) or {}
+                    if is_model_config_dsl(dsl):
+                        print("[test] No Code nodes in model_config app; skipping unit tests.")
+                        return 0
+                    break
         raise FileNotFoundError(f"Unit tests directory not found: {tests_dir}")
 
     load_workflow_env(wf_dir)
