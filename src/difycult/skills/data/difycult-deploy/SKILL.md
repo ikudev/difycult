@@ -8,7 +8,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.1.0"
+  version: "0.2.0"
   requires:
     bins:
       - difycult
@@ -35,6 +35,8 @@ difycult deploy -C <dir> --dry-run
 ## 2. Check API readiness & choose route
 
 Check `difycult info -C <dir>` (`Console API: ready | not configured` and `Workflow API: ready | not configured`):
+
+> **Local-env guard:** If `.env` currently points `DIFY_BASE_URL` / `DIFY_CONSOLE_API_URL` to `127.0.0.1` (from `difycult-local-env`) and the user wants to deploy to a remote/production Dify instance, restore `.env.remote.bak` (or switch URLs/keys) and confirm the target app before uploading.
 
 **Route A — Console API** (only when `Console API: ready` and user confirms):
 

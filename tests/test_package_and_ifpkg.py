@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 from difycult.cli import app
 from difycult.core.config import reset_dirs
+from difycult.core.dify_api import get_console_config
 from difycult.core.package import derive_workflow_name, load_dify_source
 from difycult.core.template_builder import extract_layout, load_dsl, load_tool_shapes
 from test_cli_and_roundtrip import SAMPLE_DSL
@@ -403,6 +404,58 @@ class TestPackageAndIfpkg(unittest.TestCase):
             payload = json.loads(yml_req.data.decode("utf-8"))
             self.assertEqual(payload["mode"], "yaml-content")
             self.assertEqual(payload["app_id"], "app-uuid-123")
+
+    def test_console_api_csrf_and_cookie_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            wf_dir = os.path.join(tmp, "sample_wf")
+            r_create = self.runner.invoke(app, ["create", wf_dir])
+            self.assertEqual(r_create.exit_code, 0, r_create.output)
+            r_build = self.runner.invoke(app, ["build", "-C", wf_dir, "--no-inject-env"])
+            self.assertEqual(r_build.exit_code, 0, r_build.output)
+
+            os.environ["DIFY_CONSOLE_TOKEN"] = "test-access-token"
+            os.environ["DIFY_APP_ID"] = "app-uuid-456"
+            os.environ.pop("DIFY_CONSOLE_CSRF_TOKEN", None)
+
+            try:
+                _url, _tok, _aid, hdrs_no_csrf = get_console_config(app_id="app-uuid-456")
+                self.assertEqual(hdrs_no_csrf["Authorization"], "Bearer test-access-token")
+                self.assertNotIn("X-CSRF-Token", hdrs_no_csrf)
+                self.assertNotIn("Cookie", hdrs_no_csrf)
+
+                os.environ["DIFY_CONSOLE_CSRF_TOKEN"] = "csrf-secret-xyz"
+                _url, _tok, _aid, hdrs_with_csrf = get_console_config(app_id="app-uuid-456")
+                self.assertEqual(hdrs_with_csrf["Authorization"], "Bearer test-access-token")
+                self.assertEqual(hdrs_with_csrf["X-CSRF-Token"], "csrf-secret-xyz")
+                self.assertEqual(
+                    hdrs_with_csrf["Cookie"],
+                    "access_token=test-access-token; csrf_token=csrf-secret-xyz",
+                )
+
+                captured_reqs: list = []
+
+                def fake_urlopen(req, timeout=30):
+                    captured_reqs.append(req)
+                    return _FakeHTTPResponse(
+                        json.dumps({"id": "imp-2", "status": "completed", "app_id": "app-uuid-456"}).encode("utf-8")
+                    )
+
+                with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                    r_up = self.runner.invoke(
+                        app,
+                        ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
+                    )
+                self.assertEqual(r_up.exit_code, 0, r_up.output)
+                req = captured_reqs[-1]
+                self.assertEqual(req.get_header("Authorization"), "Bearer test-access-token")
+                self.assertEqual(req.get_header("X-csrf-token"), "csrf-secret-xyz")
+                self.assertEqual(
+                    req.get_header("Cookie"),
+                    "access_token=test-access-token; csrf_token=csrf-secret-xyz",
+                )
+            finally:
+                os.environ.pop("DIFY_CONSOLE_CSRF_TOKEN", None)
 
 
 if __name__ == "__main__":

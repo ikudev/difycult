@@ -17,7 +17,7 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 | Feature                                 | Description                                                                                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Bundled `difycult-*` skills** | Five lifecycle skills (`workflow`, `scaffold`, `develop`, `eval`, `deploy`) bundled in the CLI wheel and installable via `difycult setup` or `npx skills`. |
+| **Bundled `difycult-*` skills** | Nine lifecycle skills (`workflow`, `scaffold`, `develop`, `test`, `prompt`, `eval-llm`, `eval-workflow`, `deploy`, `local-env`) bundled in the CLI wheel and installable via `difycult setup` or `npx skills`. |
 | **Code & DSL separation**         | Extract Code node implementations into standalone `.py` files referenced via `@file:` in `template.yml`.                                                           |
 | **Static AST & lint checks**      | `lint` and `build` verify YAML `variables`/`outputs`, node/edge references, env vars, and `def main(...)` signatures/return keys.                              |
 | **Local unit testing**            | Test each Code node as a pure Python function (`def main(...) -> dict`) with zero runtime dependency on `difycult`.                                                  |
@@ -93,6 +93,7 @@ uv run difycult --help
 | `difycult-eval-llm`      | Generate per-LLM-node `pydantic-evals` datasets (`eval generate`), run (`eval run`), analyze & fix failures, and compare runs |
 | `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`e2e generate`), validate, run, analyze & fix failures, and write `report.md` |
 | `difycult-deploy`        | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
+| `difycult-local-env`     | Provision and bootstrap a localhost-only Dify Community Docker stack with local LLM/mock and headless `.env` wiring |
 
 ---
 

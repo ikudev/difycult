@@ -15,6 +15,7 @@ def get_console_config(workflow_name: str = "", app_id: Optional[str] = None) ->
     """Retrieve Console URL, token, resolved App ID, and standard request headers."""
     console_url = os.environ.get("DIFY_CONSOLE_API_URL", "https://cloud.dify.ai/console/api").rstrip("/")
     token = os.environ.get("DIFY_CONSOLE_TOKEN", "").strip()
+    csrf_token = os.environ.get("DIFY_CONSOLE_CSRF_TOKEN", "").strip()
     resolved_app_id = (app_id or os.environ.get("DIFY_APP_ID", "")).strip()
 
     if not token:
@@ -25,6 +26,9 @@ def get_console_config(workflow_name: str = "", app_id: Optional[str] = None) ->
         "Content-Type": "application/json",
         "User-Agent": f"difycult/{__version__}",
     }
+    if csrf_token:
+        headers["X-CSRF-Token"] = csrf_token
+        headers["Cookie"] = f"access_token={token}; csrf_token={csrf_token}"
     return console_url, token, resolved_app_id, headers
 
 
