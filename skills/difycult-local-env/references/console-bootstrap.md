@@ -107,8 +107,11 @@ class ConsoleClient:
         encoded_password = base64.b64encode(password.encode("utf-8")).decode("ascii")
         try:
             login_resp = self.request("POST", "/login", {"email": email, "password": encoded_password, "remember_me": True})
-        except RuntimeError:
-            login_resp = self.request("POST", "/login", {"email": email, "password": password, "remember_me": True})
+        except RuntimeError as first:
+            try:
+                login_resp = self.request("POST", "/login", {"email": email, "password": password, "remember_me": True})
+            except RuntimeError as second:
+                raise RuntimeError(f"Login failed (Base64: {first}; plaintext: {second})") from second
         self._sync_cookies()
         if not self.access_token:
             data = login_resp.get("data") if isinstance(login_resp.get("data"), dict) else login_resp
