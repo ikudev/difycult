@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
+import posixpath
 import re
 from typing import Any, Coroutine, Dict, List, Optional, Tuple, TypeVar
 
@@ -684,31 +685,7 @@ def compile_dotprompt_into_dify_node(
 ) -> Dict[str, Any]:
     """Render a `.prompt` file back into Dify `{{#root.var#}}` tokens and sync frontmatter into ``node_data``."""
     parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
-    source = parsed_info["source"]
-    dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
-    env_vars: List[str] = parsed_info["env_vars"]
-
-    input_tokens: Dict[str, str] = {}
-    for alias, selector in dify_inputs.items():
-        if selector == "context":
-            input_tokens[alias] = "{{#context#}}"
-        else:
-            input_tokens[alias] = f"{{{{#{selector}#}}}}"
-
-    # Fallback placeholder for template_vars declared only in input_schema/default without dify.inputs
-    for tv in parsed_info["template_vars"]:
-        if tv not in input_tokens and tv not in (parsed_info.get("input_default") or {}):
-            input_tokens.setdefault(tv, f"{{{{#{tv}#}}}}")
-
-    env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in env_vars}
-
-    rendered = _run_async(
-        Dotprompt().render(
-            source,
-            DataArgument(input=input_tokens, context={"env": env_tokens}),
-        )
-    )
-    messages = _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+    messages = render_dotprompt_with_dify_tokens(parsed_info)
 
     dify_mode = parsed_info.get("dify_mode")
     existing_model = node_data.get("model") if isinstance(node_data.get("model"), dict) else {}
@@ -907,6 +884,56 @@ def agent_prompt_ref(node_data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+class AgentPromptLinkError(ValueError):
+    """An Agent node's ``instruction`` / ``query`` ``@file:`` links are inconsistent."""
+
+
+def agent_query_ref(node_data: Dict[str, Any]) -> Optional[str]:
+    """Return the ``.prompt`` path an Agent node's ``query`` links to, if any."""
+    query = agent_parameter(node_data, "query")
+    value = query.get("value") if query else None
+    if isinstance(value, str) and value.startswith("@file:"):
+        return value[len("@file:"):].strip()
+    return None
+
+
+def _same_prompt_ref(a: str, b: str) -> bool:
+    return posixpath.normpath(a.replace("\\", "/")) == posixpath.normpath(b.replace("\\", "/"))
+
+
+def check_agent_prompt_links(node_data: Dict[str, Any], *, has_user_block: Optional[bool] = None) -> None:
+    """Raise ``ValueError`` when an Agent node's ``instruction`` / ``query`` ``@file:`` links are inconsistent.
+
+    * ``query`` may only link to the same file as ``instruction``;
+    * ``query`` may not link to a file when ``instruction`` does not;
+    * when ``has_user_block`` is given: a file with a ``{{role "user"}}`` block must be
+      linked from ``query`` (if the node has one), and a file without it must not be.
+    """
+    instr_ref = agent_prompt_ref(node_data)
+    query_ref = agent_query_ref(node_data)
+    if query_ref is None:
+        if has_user_block and agent_parameter(node_data, "query") is not None:
+            raise AgentPromptLinkError(
+                f"{instr_ref} has a {{{{role \"user\"}}}} block but agent_parameters.query is not linked to it; "
+                f"set query.value to '@file:{instr_ref}' or remove the user block"
+            )
+        return
+    if instr_ref is None:
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but agent_parameters.instruction does not; "
+            "link both to the same .prompt file"
+        )
+    if not _same_prompt_ref(instr_ref, query_ref):
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but agent_parameters.instruction links to {instr_ref}; "
+            "link both to the same .prompt file"
+        )
+    if has_user_block is False:
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but it has no {{{{role \"user\"}}}} block"
+        )
+
+
 def agent_model_to_dify_model(model_value: Any) -> Dict[str, Any]:
     """Normalize an Agent node ``agent_parameters.model.value`` to the LLM-node ``data.model`` shape."""
     v = model_value if isinstance(model_value, dict) else {}
@@ -1045,8 +1072,9 @@ def compile_dotprompt_into_agent_node(
         has_role_tags=bool(parsed_info.get("has_role_tags")),
         source_name=parsed_info.get("source_path") or prompt_path,
     )
+    check_agent_prompt_links(node_data, has_user_block=query is not None)
     trailing = parsed_info.get("dify_ext", {}).get("instruction_trailing_newlines")
-    if isinstance(trailing, int) and trailing > 0:
+    if isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0:
         instruction += "\n" * trailing
 
     params = node_data.get("agent_parameters")
@@ -1058,21 +1086,12 @@ def compile_dotprompt_into_agent_node(
     instr_param["value"] = instruction
     params["instruction"] = instr_param
 
-    query_param = params.get("query") if isinstance(params.get("query"), dict) else None
-    query_linked = (
-        query_param is not None
-        and isinstance(query_param.get("value"), str)
-        and query_param["value"].startswith("@file:")
-    )
     if query is not None:
+        query_param = params.get("query") if isinstance(params.get("query"), dict) else None
         if query_param is None:
             query_param = {"type": "mixed"}
             params["query"] = query_param
         query_param["value"] = query
-    elif query_linked:
-        raise ValueError(
-            f"{prompt_path}: agent_parameters.query links to this file but it has no {{{{role \"user\"}}}} block"
-        )
 
     has_model_fields = any(
         parsed_info.get(k) for k in ("model", "dify_provider", "dify_mode", "config")
@@ -1101,6 +1120,9 @@ __all__ = [
     "agent_model_to_dify_model",
     "agent_parameter",
     "agent_prompt_ref",
+    "agent_query_ref",
+    "AgentPromptLinkError",
+    "check_agent_prompt_links",
     "compile_dotprompt_into_agent_node",
     "dify_agent_node_to_dotprompt",
     "render_dotprompt_with_dify_tokens",

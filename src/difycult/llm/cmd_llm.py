@@ -33,7 +33,8 @@ def cmd_llm_status(
         nodes = inspect_llm_nodes(workflow_dir=wf_dir)
         payload = {
             "workflow_dir": wf_dir,
-            "llm_node_count": len(nodes),
+            "llm_node_count": sum(1 for n in nodes if n.get("source_kind") != "agent_node"),
+            "agent_node_count": sum(1 for n in nodes if n.get("source_kind") == "agent_node"),
             "nodes": [
                 {
                     "node_id": n["node_id"],

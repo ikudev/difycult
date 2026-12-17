@@ -115,6 +115,7 @@ You are a support agent. Topic: {{topic}}. Always call `search_docs` before answ
 ```
 
 - `{{role "system"}}` blocks compile to `instruction.value`; `{{role "user"}}` blocks compile to `query.value`. Other roles are rejected. Without role tags, the whole body is the instruction.
+- Link rules, enforced by `lint` and `build`: `query.value` may only link to the same file as `instruction.value`. A file with a `{{role "user"}}` block must be linked from `query`; a file without one leaves `query` inline in `template.yml` (e.g. a variable selector), and `eval run` renders that inline query as the user turn.
 - `model` / `config` / `dify.provider` / `dify.mode` sync into `agent_parameters.model.value` (`provider`, `model`, `mode`, `completion_params`); other model keys (`model_type`, `type`) are kept.
 - `dify.inputs` selectors must be `<node_id>.<var>` (`sys.*`, `env`, and `conversation.*` included); `context` is valid only for LLM nodes.
 - `lint` applies the same checks as for LLM node prompts and warns about inline Agent instructions.

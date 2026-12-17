@@ -14,6 +14,7 @@ from difycult.core.config import (
 )
 from difycult.llm.dotprompt import (
     agent_prompt_ref,
+    check_agent_prompt_links,
     compile_dotprompt_into_agent_node,
     compile_dotprompt_into_dify_node,
     compile_dotprompt_into_model_config,
@@ -92,15 +93,18 @@ def build_dsl(
                     data["code"] = code_str
                     count += 1
             elif ntype == "agent":
+                node_label = f"[{node.get('id', '')}] '{data.get('title', '')}'"
                 rel = agent_prompt_ref(data)
-                if rel:
-                    prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
-                    if not os.path.isfile(prompt_path):
-                        raise FileNotFoundError(
-                            f"Prompt file not found for [{node.get('id', '')}] '{data.get('title', '')}': {prompt_path}"
-                        )
-                    compile_dotprompt_into_agent_node(prompt_path, data)
-                    agent_prompt_count += 1
+                try:
+                    check_agent_prompt_links(data)
+                    if rel:
+                        prompt_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+                        if not os.path.isfile(prompt_path):
+                            raise FileNotFoundError(f"Prompt file not found for {node_label}: {prompt_path}")
+                        compile_dotprompt_into_agent_node(prompt_path, data)
+                        agent_prompt_count += 1
+                except ValueError as exc:
+                    raise ValueError(f"Agent node {node_label}: {exc}") from exc
             elif ntype == "llm":
                 pt = data.get("prompt_template")
                 if isinstance(pt, str) and pt.startswith("@file:"):

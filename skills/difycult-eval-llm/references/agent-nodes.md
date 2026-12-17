@@ -3,8 +3,8 @@
 `difycult eval` runs an Agent node in isolation as a tool-calling agent:
 
 - **System prompt:** the rendered `{{role "system"}}` instruction from `prompts/<slug>.prompt`.
-- **User prompt:** the rendered `{{role "user"}}` query (usually `{{query}}` from `sys.query`).
-- **Tools:** the node's enabled `agent_parameters.tools`. Names, descriptions, and JSON Schemas come from each tool's `schemas` (only `form: llm` parameters the model fills in; parameters fixed with `auto: 0` are hidden).
+- **User prompt:** the rendered `{{role "user"}}` query (usually `{{query}}` from `sys.query`), or the node's inline `query` when the `.prompt` file has no user block.
+- **Tools:** the node's enabled `agent_parameters.tools`. Names, descriptions, and JSON Schemas come from each tool's `schemas` (only `form: llm` parameters the model fills in; parameters fixed with `auto: 0` are hidden). A parameter's `input_schema` is used as-is when present, and array parameters always get `items`.
 - **Iteration cap:** `agent_parameters.maximum_iterations` becomes the model request limit.
 
 The final text is the case `output`, so `Contains`, `LLMJudge`, `IsInstance`, etc. work as for LLM nodes. The tool calls the agent made are recorded per case (`tool_calls` in `report.json`) and judged by `ToolCalls`.
@@ -63,6 +63,7 @@ evaluators:
 ```
 
 - Shorthand: `- ToolCalls: [search_docs]` sets `calls` only.
+- Unordered `calls` are matched to distinct actual calls as a whole (bipartite matching), so `[search_docs, {name: search_docs, args: {query: refund}}]` passes whenever two `search_docs` calls exist and one of them has `query: refund`, in any order.
 - Every field is optional; combine only what the case needs. Typical patterns:
   - **Must look it up:** `calls: [search_docs]`.
   - **No tools for chit-chat:** `max_total: 0`.
@@ -78,7 +79,7 @@ To check the agent end to end against real tools, list MCP servers in the same f
 mcp_servers:
   - url: http://127.0.0.1:8000/mcp
     bearer_token_env: MCP_TOKEN          # optional; read from the environment / .env
-    headers: { X-Tenant: "${TENANT_ID}" } # optional; ${VAR} is expanded from the environment
+    headers: { X-Tenant: "${TENANT_ID}" } # optional; ${VAR} is expanded from the environment (unset = error)
 ```
 
 ```bash

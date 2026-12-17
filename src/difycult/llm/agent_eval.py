@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -51,7 +52,11 @@ def _i18n_text(value: Any) -> str:
 def _param_json_schema(param: Dict[str, Any]) -> Dict[str, Any]:
     ptype = str(param.get("type") or "string").strip().lower()
     schema: Dict[str, Any] = {}
-    if ptype == "select":
+    input_schema = param.get("input_schema")
+    if isinstance(input_schema, dict) and input_schema.get("type"):
+        # Some tools (e.g. MCP) carry the full JSON Schema of complex parameters.
+        schema = json.loads(json.dumps(input_schema))
+    elif ptype == "select":
         schema["type"] = "string"
         options = [
             str(opt.get("value"))
@@ -62,8 +67,11 @@ def _param_json_schema(param: Dict[str, Any]) -> Dict[str, Any]:
             schema["enum"] = options
     else:
         schema["type"] = _DIFY_PARAM_TYPE_TO_JSON.get(ptype, "string")
+    if schema.get("type") == "array" and "items" not in schema:
+        # OpenAI and Gemini function calling reject array parameters without `items`.
+        schema["items"] = {}
     description = str(param.get("llm_description") or "").strip() or _i18n_text(param.get("human_description")).strip()
-    if description:
+    if description and "description" not in schema:
         schema["description"] = description
     return schema
 
@@ -230,6 +238,22 @@ def collect_tool_calls(messages: List[Any]) -> List[Dict[str, Any]]:
     return calls
 
 
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env_refs(value: str, where: str) -> str:
+    """Replace ``${VAR}`` with environment values; raise when a referenced variable is unset or empty."""
+
+    def _sub(match: "re.Match[str]") -> str:
+        name = match.group(1)
+        resolved = os.environ.get(name, "")
+        if not resolved.strip():
+            raise RuntimeError(f"{where}: environment variable {name} is not set")
+        return resolved
+
+    return _ENV_REF.sub(_sub, value)
+
+
 def _live_toolsets(servers: List[Dict[str, Any]]) -> List[Any]:
     try:
         from pydantic_ai.mcp import MCPToolset
@@ -250,7 +274,9 @@ def _live_toolsets(servers: List[Dict[str, Any]]) -> List[Any]:
             kwargs["auth"] = token
         headers = server.get("headers")
         if isinstance(headers, dict) and headers:
-            kwargs["headers"] = {str(k): os.path.expandvars(str(v)) for k, v in headers.items()}
+            kwargs["headers"] = {
+                str(k): _expand_env_refs(str(v), f"MCP server {server['url']} header {k}") for k, v in headers.items()
+            }
         toolsets.append(MCPToolset(str(server["url"]), **kwargs))
     return toolsets
 
@@ -358,6 +384,32 @@ def _describe(spec: Any) -> str:
     return str(spec.get("name") if isinstance(spec, dict) else spec)
 
 
+def _match_calls(expected: List[Any], actual: List[Dict[str, Any]]) -> Dict[int, int]:
+    """Maximum bipartite matching of expected specs to distinct actual calls (spec index -> call index).
+
+    Unlike greedy first-match, the result does not depend on spec order, so a
+    generic spec (``search_docs``) never steals the only call a more specific spec
+    (``{name: search_docs, args: {...}}``) could match.
+    """
+    call_for_spec: Dict[int, int] = {}
+    spec_for_call: Dict[int, int] = {}
+
+    def _augment(si: int, seen: set[int]) -> bool:
+        for ci, call in enumerate(actual):
+            if ci in seen or not _call_matches(expected[si], call):
+                continue
+            seen.add(ci)
+            if ci not in spec_for_call or _augment(spec_for_call[ci], seen):
+                call_for_spec[si] = ci
+                spec_for_call[ci] = si
+                return True
+        return False
+
+    for si in range(len(expected)):
+        _augment(si, set())
+    return call_for_spec
+
+
 @dataclass
 class ToolCalls(Evaluator[Any, Any, Any]):
     """Judge an Agent node's tool-call sequence (recorded in the ``tool_calls`` eval attribute).
@@ -397,12 +449,11 @@ class ToolCalls(Evaluator[Any, Any, Any]):
                 used.add(pos)
                 pos += 1
         else:
-            for spec in expected:
-                hit = next((i for i, c in enumerate(actual) if i not in used and _call_matches(spec, c)), None)
-                if hit is None:
+            assignment = _match_calls(expected, actual)
+            used = set(assignment.values())
+            for idx, spec in enumerate(expected):
+                if idx not in assignment:
                     problems.append(f"expected call {_describe(spec)} not found")
-                else:
-                    used.add(hit)
 
         if not self.allow_extra:
             extra = [actual[i].get("name") for i in range(len(actual)) if i not in used]

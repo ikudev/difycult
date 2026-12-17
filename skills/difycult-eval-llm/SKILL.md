@@ -31,7 +31,7 @@ difycult eval generate -C <dir>                    # creates llm_evals/eval_<slu
 difycult eval generate -C <dir> --node <slug>      # target one LLM/Agent node (slug, id, or title)
 ```
 
-For Agent nodes with tools, `eval generate` also writes `llm_evals/tools_<slug>.yaml` with a placeholder mock per tool and a starter `ToolCalls` check on the happy-path case. Replace the placeholders with realistic recorded results.
+For Agent nodes with tools, `eval generate` also writes `llm_evals/tools_<slug>.yaml` with a placeholder mock per tool and a starter `ToolCalls` check on the happy-path case. Replace the placeholders with realistic recorded results. Each file is created or skipped on its own, so rerunning `eval generate` adds a missing `tools_<slug>.yaml` without `--force` touching an existing dataset.
 
 `eval generate` reads the node's `.prompt` frontmatter (`input.schema`, `input.default`) to scaffold typed starter inputs (`string`, `integer`, `number`, `boolean`, `array`, `object`). Starter cases are only a skeleton — read `references/generate-eval-data.md` to build a realistic suite covering normal, boundary, empty/noisy, adversarial/injection, and schema-stress cases with deterministic evaluators and clear `LLMJudge` rubrics.
 

@@ -14,12 +14,13 @@ from difycult.cli import app
 from difycult.core.config import reset_dirs
 from difycult.llm.agent_eval import (
     ToolCalls,
+    _expand_env_refs,
     agent_tool_definitions,
     execute_agent_node_call,
     resolve_tool_mock,
 )
 from difycult.llm.analyzer import analyze_llm_run
-from difycult.llm.prompts import inspect_llm_nodes
+from difycult.llm.prompts import inspect_llm_nodes, render_llm_messages
 from difycult.llm.runner import run_llm_evals
 
 INSTRUCTION = """# Role
@@ -312,15 +313,97 @@ class TestAgentNodes(unittest.TestCase):
             with open(prompt_path, "w", encoding="utf-8") as f:
                 f.write(good)
             tpl = yaml.safe_load(good_tpl)
-            tpl["workflow"]["graph"]["nodes"][1]["data"]["agent_parameters"]["instruction"]["value"] = "@file:prompts/nope.prompt"
-            with open(tpl_path, "w", encoding="utf-8") as f:
-                yaml.safe_dump(tpl, f, sort_keys=False)
+            params = tpl["workflow"]["graph"]["nodes"][1]["data"]["agent_parameters"]
+
+            def write_tpl() -> None:
+                with open(tpl_path, "w", encoding="utf-8") as f:
+                    yaml.safe_dump(tpl, f, sort_keys=False)
+
+            def build_output() -> str:
+                r = self.runner.invoke(app, ["build", "-C", wf_dir, "--no-inject-env", "--out", os.path.join(tmp, "b.yml")])
+                self.assertNotEqual(r.exit_code, 0, r.output)
+                return r.output
+
+            params["instruction"]["value"] = params["query"]["value"] = "@file:prompts/nope.prompt"
+            write_tpl()
             self.assertIn("@file prompt target missing", lint_output())
 
-            tpl["workflow"]["graph"]["nodes"][1]["data"]["agent_parameters"]["instruction"]["value"] = "Inline"
+            # query linked to a different file than instruction: lint and build both fail
+            with open(os.path.join(wf_dir, "prompts", "other.prompt"), "w", encoding="utf-8") as f:
+                f.write(good)
+            params["instruction"]["value"] = "@file:prompts/a1_support_agent.prompt"
+            params["query"]["value"] = "@file:prompts/other.prompt"
+            write_tpl()
+            mismatch = "agent_parameters.query links to prompts/other.prompt but agent_parameters.instruction links to prompts/a1_support_agent.prompt"
+            self.assertIn(mismatch, lint_output())
+            self.assertIn(mismatch, build_output())
+
+            # query linked while instruction is inline: lint and build both fail (no raw @file: in the DSL)
+            params["instruction"]["value"] = "Inline"
+            params["query"]["value"] = "@file:prompts/a1_support_agent.prompt"
+            write_tpl()
+            self.assertIn("agent_parameters.query links to prompts/a1_support_agent.prompt", lint_output())
+            self.assertIn("agent_parameters.instruction does not", build_output())
+
+            # the file has a user block but query stays inline: ambiguous, so an error
+            params["instruction"]["value"] = "@file:prompts/a1_support_agent.prompt"
+            params["query"]["value"] = "{{#sys.query#}}"
+            write_tpl()
+            self.assertIn("has a {{role \"user\"}} block but agent_parameters.query is not linked", lint_output())
+
+    def test_system_only_prompt_with_inline_query_renders_user_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = self._import(tmp, _make_agent_chatflow_dsl())
+            prompt_path = os.path.join(wf_dir, "prompts", "a1_support_agent.prompt")
+            with open(prompt_path, encoding="utf-8") as f:
+                src = f.read()
+            with open(prompt_path, "w", encoding="utf-8") as f:
+                f.write(src.replace('\n\n{{role "user"}}\n{{query}}\n', "\n").replace("  query: sys.query\n", "").replace("    query: string\n", ""))
+            tpl_path = os.path.join(wf_dir, "template.yml")
+            with open(tpl_path, encoding="utf-8") as f:
+                tpl = yaml.safe_load(f)
+            tpl["workflow"]["graph"]["nodes"][1]["data"]["agent_parameters"]["query"] = {
+                "type": "variable",
+                "value": ["sys", "query"],
+            }
             with open(tpl_path, "w", encoding="utf-8") as f:
                 yaml.safe_dump(tpl, f, sort_keys=False)
-            self.assertIn("agent_parameters.query links to prompts/a1_support_agent.prompt", lint_output())
+
+            r_lint = self.runner.invoke(app, ["lint", "-C", wf_dir, "--strict"])
+            self.assertEqual(r_lint.exit_code, 0, r_lint.output)
+            built = os.path.join(tmp, "built.yml")
+            self.assertEqual(self.runner.invoke(app, ["build", "-C", wf_dir, "--no-inject-env", "--out", built]).exit_code, 0)
+            with open(built, encoding="utf-8") as f:
+                query = yaml.safe_load(f)["workflow"]["graph"]["nodes"][1]["data"]["agent_parameters"]["query"]
+            self.assertEqual(query, {"type": "variable", "value": ["sys", "query"]})
+
+            node = inspect_llm_nodes(wf_dir)[0]
+            self.assertIn("query", [v["alias"] for v in node["input_vars"]])
+            os.environ["LOCALE"] = "en-US"
+            messages = render_llm_messages(node, {"topic": "t", "user_id": "u", "query": "Where is my refund?"})
+            self.assertEqual([m["role"] for m in messages], ["system", "user"])
+            self.assertEqual(messages[-1]["text"], "Where is my refund?")
+
+    def test_eval_generate_adds_missing_tools_fixture_without_force_and_info_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = self._import(tmp, _make_agent_chatflow_dsl())
+            evals_dir = os.path.join(wf_dir, "llm_evals")
+            os.makedirs(evals_dir, exist_ok=True)
+            dataset_path = os.path.join(evals_dir, "eval_a1_support_agent.yaml")
+            with open(dataset_path, "w", encoding="utf-8") as f:
+                f.write("name: edited\ncases:\n- name: mine\n  inputs: {query: hi}\n")
+
+            r_gen = self.runner.invoke(app, ["eval", "generate", "-C", wf_dir])
+            self.assertEqual(r_gen.exit_code, 0, r_gen.output)
+            self.assertIn("Skip llm_evals/eval_a1_support_agent.yaml", r_gen.output)
+            self.assertIn("Created llm_evals/tools_a1_support_agent.yaml", r_gen.output)
+            with open(dataset_path, encoding="utf-8") as f:
+                self.assertIn("name: edited", f.read())
+
+            r_info = self.runner.invoke(app, ["info", "-C", wf_dir, "--json"])
+            self.assertEqual(r_info.exit_code, 0, r_info.output)
+            info = json.loads(r_info.output)
+            self.assertEqual((info["llm_node_count"], info["agent_node_count"]), (0, 1))
 
     def test_tool_definitions_mocks_and_tool_calls_evaluator(self):
         defs = agent_tool_definitions(_agent_data())
@@ -337,6 +420,15 @@ class TestAgentNodes(unittest.TestCase):
                 "required": ["query"],
             },
         )
+
+        array_tool = dict(_search_tool(), tool_name="tag_items", schemas=[
+            {"name": "tags", "type": "array", "form": "llm", "required": True},
+            {"name": "filters", "type": "object", "form": "llm",
+             "input_schema": {"type": "array", "items": {"type": "integer"}, "description": "IDs"}},
+        ])
+        props = agent_tool_definitions(_agent_data(tools=[array_tool]))[0]["parameters"]["properties"]
+        self.assertEqual(props["tags"], {"type": "array", "items": {}})
+        self.assertEqual(props["filters"], {"type": "array", "items": {"type": "integer"}, "description": "IDs"})
 
         node_mocks = {"search_docs": [{"match": {"query": "refund"}, "result": {"hits": 1}}, {"error": "timeout"}]}
         case_mocks = {"search_docs": "case override"}
@@ -367,6 +459,9 @@ class TestAgentNodes(unittest.TestCase):
         self.assertIn("forbidden", judge(ToolCalls(forbidden=["fetch_page"])).reason)
         self.assertIn("unexpected extra", judge(ToolCalls(calls=["fetch_page"], allow_extra=False)).reason)
         self.assertFalse(judge(ToolCalls(max_total=2)).value)
+        # A generic spec must not consume the only call a more specific spec can match (any spec order)
+        self.assertTrue(judge(ToolCalls(calls=["search_docs", {"name": "search_docs", "args": {"query": "refund"}}])).value)
+        self.assertFalse(judge(ToolCalls(calls=["search_docs", "search_docs", "search_docs"])).value)
 
     def test_eval_run_with_mocked_tools_records_calls_and_analyze(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -437,6 +532,13 @@ class TestAgentNodes(unittest.TestCase):
             analysis = analyze_llm_run(workflow_dir=wf_dir)
             cats = {c["category"] for c in analysis["clusters"]}
             self.assertIn("tool_mock_missing", cats)
+
+    def test_mcp_header_env_refs_fail_fast(self):
+        os.environ["TENANT_ID"] = "t-42"
+        os.environ.pop("MISSING_VAR", None)
+        self.assertEqual(_expand_env_refs("tenant ${TENANT_ID} %PATH%", "h"), "tenant t-42 %PATH%")
+        with self.assertRaisesRegex(RuntimeError, "MISSING_VAR is not set"):
+            _expand_env_refs("Bearer ${MISSING_VAR}", "MCP server x header Authorization")
 
     def test_live_tools_require_mcp_servers(self):
         node_info = {

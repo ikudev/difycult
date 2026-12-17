@@ -124,6 +124,19 @@ def _dotprompt_input_vars(dp_info: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+_USER_ROLE_TAG = re.compile(r"""\{\{\s*role\s+["']user["']\s*\}\}""")
+
+
+def _agent_inline_query_text(node_data: Dict[str, Any]) -> Optional[str]:
+    """An Agent node's inline ``query`` as Dify template text (a variable selector becomes ``{{#node.var#}}``)."""
+    value = (agent_parameter(node_data, "query") or {}).get("value")
+    if isinstance(value, str):
+        return None if value.startswith("@file:") else value
+    if isinstance(value, list) and len(value) >= 2 and all(isinstance(v, str) for v in value):
+        return f"{{{{#{value[0]}.{'.'.join(value[1:])}#}}}}"
+    return None
+
+
 def _inspect_agent_node(wf_dir: str, node: Dict[str, Any], agent_idx: int) -> Dict[str, Any]:
     """Describe an Agent node (instruction/query prompt, model, tools) in the same shape as LLM nodes."""
     data = node.get("data") or {}
@@ -172,9 +185,19 @@ def _inspect_agent_node(wf_dir: str, node: Dict[str, Any], agent_idx: int) -> Di
                 dp_config=dp_info.get("config"),
             )
         input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+        # A system-only .prompt may leave the query inline in template.yml; render it as the user turn.
+        inline_query = None
+        parsed = dp_info.get("parsed") if dp_info else None
+        query_text = _agent_inline_query_text(data)
+        if parsed is not None and query_text is not None and not _USER_ROLE_TAG.search(parsed.template):
+            query_placeholders = _extract_placeholders([{"text": query_text}], None)
+            inline_query = {"text": query_text, "placeholders": query_placeholders}
+            known = {v["alias"] for v in input_vars}
+            input_vars = input_vars + [p for p in query_placeholders if not p["is_env"] and p["alias"] not in known]
         eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
         return {
             **common,
+            "inline_query": inline_query,
             "slug": slug,
             "prompt_format": "dotprompt",
             "prompt_status": prompt_status,
@@ -206,10 +229,12 @@ def _inspect_agent_node(wf_dir: str, node: Dict[str, Any], agent_idx: int) -> Di
 
     slug = agent_prompt_slug(agent_idx, title, nid)
     messages: List[Dict[str, Any]] = []
-    for role, key in (("system", "instruction"), ("user", "query")):
-        value = (agent_parameter(data, key) or {}).get("value")
-        if isinstance(value, str):
-            messages.append({"role": role, "source": "inline", "file_rel": None, "text": value})
+    instr_value = (agent_parameter(data, "instruction") or {}).get("value")
+    if isinstance(instr_value, str):
+        messages.append({"role": "system", "source": "inline", "file_rel": None, "text": instr_value})
+    query_text = _agent_inline_query_text(data)
+    if query_text is not None:
+        messages.append({"role": "user", "source": "inline", "file_rel": None, "text": query_text})
     placeholders = _extract_placeholders(messages, None)
     eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
     return {
@@ -660,6 +685,36 @@ def extract_llm_prompts(
     return {"extracted_nodes": extracted_nodes, "written_files": written_files, "dry_run": False}
 
 
+def _resolve_placeholders(
+    node_info: Dict[str, Any],
+    placeholders: List[Dict[str, Any]],
+    input_map: Dict[str, Any],
+) -> Dict[str, str]:
+    """Map each ``{{#root.var#}}`` placeholder token to its value from ``input_map`` (or the environment)."""
+    lookup: Dict[str, str] = {}
+    missing: List[str] = []
+    for ph in placeholders:
+        if ph["is_env"]:
+            lookup[ph["token"]] = os.environ.get(ph["var"], "")
+            continue
+        selector = ph["selector"]
+        alias = ph["alias"]
+        if selector in input_map:
+            val = input_map[selector]
+        elif alias in input_map:
+            val = input_map[alias]
+        elif len(node_info.get("input_vars") or []) == 1 and len(input_map) == 1:
+            val = next(iter(input_map.values()))
+        else:
+            missing.append(f"{alias} ({selector})")
+            continue
+        lookup[ph["token"]] = "" if val is None else str(val)
+    if missing:
+        kind = "Agent" if node_info.get("source_kind") == "agent_node" else "LLM"
+        raise ValueError(f"Missing input(s) for {kind} node '{node_info['title']}': {', '.join(missing)}")
+    return lookup
+
+
 def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str, str]]:
     """Render a node's Dotprompt or legacy/inline prompt messages using ``inputs``."""
     if node_info.get("missing_files"):
@@ -678,6 +733,14 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
             inputs,
             source_name=node_info.get("prompt_file"),
         )
+        inline_query = node_info.get("inline_query")
+        if inline_query:
+            input_map = inputs if isinstance(inputs, dict) else {"input": inputs}
+            lookup = _resolve_placeholders(node_info, inline_query["placeholders"], input_map)
+            text = inline_query["text"]
+            for token, val in lookup.items():
+                text = text.replace(token, val)
+            rendered.append({"role": "user", "text": text})
         if (
             node_info.get("source_kind") == "model_config"
             and node_info.get("app_mode") in ("chat", "agent-chat")
@@ -689,31 +752,7 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
         return rendered
 
     input_map: Dict[str, Any] = inputs if isinstance(inputs, dict) else {"input": inputs}
-    lookup: Dict[str, str] = {}
-    missing: List[str] = []
-
-    for ph in node_info.get("placeholders") or []:
-        if ph["is_env"]:
-            env_name = ph["var"]
-            lookup[ph["token"]] = os.environ.get(env_name, "")
-            continue
-        selector = ph["selector"]
-        alias = ph["alias"]
-        if selector in input_map:
-            val = input_map[selector]
-        elif alias in input_map:
-            val = input_map[alias]
-        elif len(node_info.get("input_vars") or []) == 1 and len(input_map) == 1:
-            val = next(iter(input_map.values()))
-        else:
-            missing.append(f"{alias} ({selector})")
-            continue
-        lookup[ph["token"]] = "" if val is None else str(val)
-
-    if missing:
-        raise ValueError(
-            f"Missing input(s) for {'Agent' if node_info.get('source_kind') == 'agent_node' else 'LLM'} node '{node_info['title']}': {', '.join(missing)}"
-        )
+    lookup = _resolve_placeholders(node_info, node_info.get("placeholders") or [], input_map)
 
     rendered: List[Dict[str, str]] = []
     for msg in node_info.get("messages") or []:

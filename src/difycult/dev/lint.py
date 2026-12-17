@@ -19,8 +19,10 @@ from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
     _run_async,
+    AgentPromptLinkError,
     agent_parameter,
     agent_prompt_ref,
+    check_agent_prompt_links,
     compile_dotprompt_into_agent_node,
     compile_dotprompt_into_dify_node,
     compile_dotprompt_into_model_config,
@@ -413,6 +415,9 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
         compiled_data = copy.deepcopy(data)
         try:
             compile_fn(prompt_path, compiled_data, info=dp_info)
+        except AgentPromptLinkError as exc:
+            errors.append(f"{label(nid)} {exc}")
+            return None
         except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
             errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
             return None
@@ -488,6 +493,11 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
 
         if t == "agent":
             rel = agent_prompt_ref(data)
+            try:
+                check_agent_prompt_links(data)
+            except AgentPromptLinkError as exc:
+                errors.append(f"{label(nid)} {exc}")
+                continue
             if rel:
                 checked = check_dotprompt(nid, data, rel, compile_dotprompt_into_agent_node, allow_context=False)
                 if checked is None:
@@ -508,12 +518,6 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 )
                 continue
             query = agent_parameter(data, "query") or {}
-            if isinstance(query.get("value"), str) and query["value"].startswith("@file:"):
-                errors.append(
-                    f"{label(nid)} agent_parameters.query links to {query['value'][len('@file:'):].strip()} "
-                    "but agent_parameters.instruction does not; link both to the same .prompt file"
-                )
-                continue
             instr = agent_parameter(data, "instruction") or {}
             instr_text = instr.get("value")
             if isinstance(instr_text, str) and instr_text.strip():

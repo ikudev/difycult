@@ -244,6 +244,7 @@ def run_llm_evals(
                 {
                     "node_slug": node_info["slug"],
                     "node_title": node_info["title"],
+                    "node_kind": "agent" if is_agent else "llm",
                     "cases": len(dataset.cases),
                     "passed": len(dataset.cases),
                     "failed": 0,
