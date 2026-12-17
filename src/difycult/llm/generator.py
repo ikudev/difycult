@@ -1,13 +1,15 @@
-"""Generate native pydantic-evals YAML datasets for Dify LLM nodes."""
+"""Generate native pydantic-evals YAML datasets for Dify LLM and Agent nodes."""
 from __future__ import annotations
 
 import os
 from typing import Any, Dict, List, Optional
 
 from pydantic_evals import Case, Dataset
+import yaml
 from pydantic_evals.evaluators import IsInstance, LLMJudge
 
-from difycult.core.config import require_workflow_dir
+from difycult.core.config import BlockDumper, require_workflow_dir
+from difycult.llm.agent_eval import CUSTOM_EVALUATOR_TYPES, ToolCalls, tools_fixture_rel_path
 from difycult.llm.prompts import inspect_llm_nodes, match_llm_nodes
 
 
@@ -50,6 +52,83 @@ def _sample_value(name: str, prop_schema: Any, defaults: Dict[str, Any], *, edge
     return "" if edge else f"Sample {name}"
 
 
+def _tools_fixture_skeleton(node_info: Dict[str, Any]) -> str:
+    """Starter ``llm_evals/tools_<slug>.yaml`` with a placeholder mock per Agent node tool."""
+    mocks: Dict[str, Any] = {}
+    for tool in node_info.get("tools") or []:
+        mocks[tool["name"]] = [{"result": f"TODO: recorded result of {tool['name']}"}]
+    header = (
+        f"# Tool mocks for Agent node '{node_info['title']}' (difycult eval run).\n"
+        "# mocks.<tool>: entries tried in order; the first whose `match` (subset of the call\n"
+        "# arguments) fits returns its `result` (string or JSON) or `error`. A case can override\n"
+        "# them with `_tool_mocks` in its inputs. For `eval run --live-tools`, list MCP servers:\n"
+        "# mcp_servers:\n"
+        "#   - url: http://127.0.0.1:8000/mcp\n"
+        "#     bearer_token_env: MCP_TOKEN   # optional; read from the environment / .env\n"
+    )
+    return header + yaml.dump(
+        {"mocks": mocks}, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120
+    )
+
+
+def _write_eval_dataset(node_info: Dict[str, Any], abs_path: str) -> None:
+    """Write a starter pydantic-evals dataset for one LLM/Agent node."""
+    input_schema = node_info.get("input_schema") or {}
+    schema_props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
+    defaults = node_info.get("input_default") or {}
+    input_vars = node_info.get("input_vars") or []
+
+    happy_inputs: Dict[str, Any] = {}
+    edge_inputs: Dict[str, Any] = {}
+    for v in input_vars:
+        alias = v["alias"]
+        prop_schema = schema_props.get(alias)
+        happy_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=False)
+        edge_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=True)
+
+    if node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"):
+        happy_inputs.setdefault("query", "Hello, please help me with a sample request.")
+        edge_inputs.setdefault("query", "hi")
+
+    meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
+    agent_tools = (node_info.get("tools") or []) if node_info.get("source_kind") == "agent_node" else []
+    happy_evaluators: list[Any] = []
+    if agent_tools:
+        # Starter expectation: the happy path uses the first tool; edit to the real sequence.
+        happy_evaluators.append(ToolCalls(calls=[agent_tools[0]["name"]]))
+
+    cases = [
+        Case(
+            name="N-01_happy_path",
+            inputs=happy_inputs,
+            metadata={**meta_base, "category": "normal"},
+            evaluators=happy_evaluators,
+        ),
+        Case(
+            name="E-01_edge_empty_input",
+            inputs=edge_inputs,
+            metadata={**meta_base, "category": "edge"},
+        ),
+    ]
+    evaluators: list[Any] = [
+        IsInstance(type_name="str"),
+        LLMJudge(
+            rubric=(
+                f"Response accurately follows the prompt instructions for '{node_info['title']}' "
+                "and stays grounded in the given inputs without hallucinated claims."
+            ),
+            include_input=True,
+        ),
+    ]
+
+    dataset = Dataset[dict[str, Any], str, dict[str, Any]](
+        name=f"eval_{node_info['slug']}",
+        cases=cases,
+        evaluators=evaluators,
+    )
+    dataset.to_file(abs_path, fmt="yaml", schema_path=None, custom_evaluator_types=CUSTOM_EVALUATOR_TYPES)
+
+
 def generate_llm_evals(
     workflow_dir: Optional[str] = None,
     *,
@@ -57,11 +136,14 @@ def generate_llm_evals(
     force: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Generate ``llm_evals/eval_<slug>.yaml`` pydantic-evals datasets for LLM nodes."""
+    """Generate ``llm_evals/eval_<slug>.yaml`` pydantic-evals datasets for LLM and Agent nodes.
+
+    Agent nodes with tools also get an ``llm_evals/tools_<slug>.yaml`` mock skeleton.
+    """
     wf_dir = require_workflow_dir(workflow_dir)
     all_llm = inspect_llm_nodes(wf_dir)
     if not all_llm:
-        raise ValueError(f"No LLM nodes found in {wf_dir}")
+        raise ValueError(f"No LLM or Agent nodes found in {wf_dir}")
 
     selected = match_llm_nodes(all_llm, nodes) if nodes else all_llm
     evals_dir = os.path.join(wf_dir, "llm_evals")
@@ -74,69 +156,32 @@ def generate_llm_evals(
     if not dry_run:
         os.makedirs(output_dir, exist_ok=True)
 
-    for node_info in selected:
-        rel_path = node_info["eval_rel_path"]
-        abs_path = node_info["eval_path"]
+    def _emit(rel_path: str, abs_path: str, write) -> None:
+        """Create, skip (exists without --force), or preview (--dry-run) one file."""
         if os.path.isfile(abs_path) and not force:
             skipped.append(rel_path)
             print(f"[eval generate] Skip {rel_path}: already exists (pass --force to overwrite)")
-            continue
-
-        if dry_run:
+        elif dry_run:
             would_write.append(rel_path)
             print(f"[eval generate] Would create {rel_path} (dry-run)")
-            continue
+        else:
+            write(abs_path)
+            created.append(rel_path)
+            print(f"[eval generate] Created {rel_path}")
 
-        input_schema = node_info.get("input_schema") or {}
-        schema_props = input_schema.get("properties") if isinstance(input_schema.get("properties"), dict) else {}
-        defaults = node_info.get("input_default") or {}
-        input_vars = node_info.get("input_vars") or []
+    for node_info in selected:
+        _emit(node_info["eval_rel_path"], node_info["eval_path"], lambda path, ni=node_info: _write_eval_dataset(ni, path))
 
-        happy_inputs: Dict[str, Any] = {}
-        edge_inputs: Dict[str, Any] = {}
-        for v in input_vars:
-            alias = v["alias"]
-            prop_schema = schema_props.get(alias)
-            happy_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=False)
-            edge_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=True)
+        # Each file is handled on its own, so a missing tools_<slug>.yaml can be
+        # scaffolded without --force overwriting an edited eval_<slug>.yaml.
+        if node_info.get("source_kind") == "agent_node" and node_info.get("tools"):
+            fixture_rel = tools_fixture_rel_path(node_info["slug"])
 
-        if node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"):
-            happy_inputs.setdefault("query", "Hello, please help me with a sample request.")
-            edge_inputs.setdefault("query", "hi")
+            def _write_fixture(path: str, ni: Dict[str, Any] = node_info) -> None:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(_tools_fixture_skeleton(ni))
 
-        meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
-
-        cases = [
-            Case(
-                name="N-01_happy_path",
-                inputs=happy_inputs,
-                metadata={**meta_base, "category": "normal"},
-            ),
-            Case(
-                name="E-01_edge_empty_input",
-                inputs=edge_inputs,
-                metadata={**meta_base, "category": "edge"},
-            ),
-        ]
-        evaluators: list[Any] = [
-            IsInstance(type_name="str"),
-            LLMJudge(
-                rubric=(
-                    f"Response accurately follows the prompt instructions for '{node_info['title']}' "
-                    "and stays grounded in the given inputs without hallucinated claims."
-                ),
-                include_input=True,
-            ),
-        ]
-
-        dataset = Dataset[dict[str, Any], str, dict[str, Any]](
-            name=f"eval_{node_info['slug']}",
-            cases=cases,
-            evaluators=evaluators,
-        )
-        dataset.to_file(abs_path, fmt="yaml", schema_path=None)
-        created.append(rel_path)
-        print(f"[eval generate] Created {rel_path}")
+            _emit(fixture_rel, os.path.join(wf_dir, fixture_rel.replace("/", os.sep)), _write_fixture)
 
     return {
         "created": created,

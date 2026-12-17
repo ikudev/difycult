@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
+import posixpath
 import re
 from typing import Any, Coroutine, Dict, List, Optional, Tuple, TypeVar
 
@@ -298,17 +299,19 @@ def _dotprompt_role_to_dify(role: str) -> str:
     return r
 
 
-def dify_llm_node_to_dotprompt(
-    node: Dict[str, Any],
+def _alias_dify_refs(
+    texts: List[str],
+    *,
     graph_nodes: Optional[List[Dict[str, Any]]] = None,
     conversation_variables: Optional[List[Dict[str, Any]]] = None,
-) -> str:
-    """Serialize a Dify LLM node (prompt messages, model, config, structured_output) to `.prompt` format."""
-    data = node.get("data") or {}
-    pt = data.get("prompt_template")
-    is_completion = isinstance(pt, dict)
-    raw_messages = [pt] if isinstance(pt, dict) else (pt if isinstance(pt, list) else [])
+    context_cfg: Any = None,
+) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+    """Map Dify ``{{#root.var#}}`` tokens in ``texts`` to Handlebars aliases.
 
+    Returns ``(token_replacements, dify_inputs, input_schema)``: the Handlebars
+    replacement for each raw token, the ``dify.inputs`` alias -> selector map, and
+    the Picoschema type inferred for each alias.
+    """
     nodes_by_id = {str(n.get("id", "")): n for n in (graph_nodes or []) if isinstance(n, dict)}
     conv_vars_by_name = {
         str(cv.get("name")): cv
@@ -319,10 +322,7 @@ def dify_llm_node_to_dotprompt(
     # Collect unique {{#...#}} tokens in order of appearance
     raw_refs: list[tuple[str, str, str]] = []  # (token, root, var)
     seen_tokens: set[str] = set()
-    for msg in raw_messages:
-        if not isinstance(msg, dict):
-            continue
-        text = str(msg.get("text") or "")
+    for text in texts:
         for m in DIFY_TEMPLATE_REF.finditer(text):
             token = m.group(0)
             if token in seen_tokens:
@@ -348,7 +348,6 @@ def dify_llm_node_to_dotprompt(
     input_schema: Dict[str, str] = {}
     used_aliases: set[str] = set()
 
-    context_cfg = data.get("context")
     for token, root, var in raw_refs:
         if root == "env":
             token_replacements[token] = f"{{{{@env.{var}}}}}"
@@ -364,6 +363,26 @@ def dify_llm_node_to_dotprompt(
             context_cfg,
             conv_vars_by_name=conv_vars_by_name,
         )
+    return token_replacements, dify_inputs, input_schema
+
+
+def dify_llm_node_to_dotprompt(
+    node: Dict[str, Any],
+    graph_nodes: Optional[List[Dict[str, Any]]] = None,
+    conversation_variables: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Serialize a Dify LLM node (prompt messages, model, config, structured_output) to `.prompt` format."""
+    data = node.get("data") or {}
+    pt = data.get("prompt_template")
+    is_completion = isinstance(pt, dict)
+    raw_messages = [pt] if isinstance(pt, dict) else (pt if isinstance(pt, list) else [])
+
+    token_replacements, dify_inputs, input_schema = _alias_dify_refs(
+        [str(msg.get("text") or "") for msg in raw_messages if isinstance(msg, dict)],
+        graph_nodes=graph_nodes,
+        conversation_variables=conversation_variables,
+        context_cfg=data.get("context"),
+    )
 
     model_cfg = data.get("model") if isinstance(data.get("model"), dict) else {}
     frontmatter: Dict[str, Any] = {}
@@ -666,31 +685,7 @@ def compile_dotprompt_into_dify_node(
 ) -> Dict[str, Any]:
     """Render a `.prompt` file back into Dify `{{#root.var#}}` tokens and sync frontmatter into ``node_data``."""
     parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
-    source = parsed_info["source"]
-    dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
-    env_vars: List[str] = parsed_info["env_vars"]
-
-    input_tokens: Dict[str, str] = {}
-    for alias, selector in dify_inputs.items():
-        if selector == "context":
-            input_tokens[alias] = "{{#context#}}"
-        else:
-            input_tokens[alias] = f"{{{{#{selector}#}}}}"
-
-    # Fallback placeholder for template_vars declared only in input_schema/default without dify.inputs
-    for tv in parsed_info["template_vars"]:
-        if tv not in input_tokens and tv not in (parsed_info.get("input_default") or {}):
-            input_tokens.setdefault(tv, f"{{{{#{tv}#}}}}")
-
-    env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in env_vars}
-
-    rendered = _run_async(
-        Dotprompt().render(
-            source,
-            DataArgument(input=input_tokens, context={"env": env_tokens}),
-        )
-    )
-    messages = _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+    messages = render_dotprompt_with_dify_tokens(parsed_info)
 
     dify_mode = parsed_info.get("dify_mode")
     existing_model = node_data.get("model") if isinstance(node_data.get("model"), dict) else {}
@@ -871,8 +866,267 @@ def compile_dotprompt_into_model_config(
     return parsed_info
 
 
+def agent_parameter(node_data: Dict[str, Any], key: str) -> Optional[Dict[str, Any]]:
+    """Return ``agent_parameters.<key>`` of an Agent node (``{"type": ..., "value": ...}``), if present."""
+    params = node_data.get("agent_parameters")
+    if not isinstance(params, dict):
+        return None
+    param = params.get(key)
+    return param if isinstance(param, dict) else None
+
+
+def agent_prompt_ref(node_data: Dict[str, Any]) -> Optional[str]:
+    """Return the ``prompts/<slug>.prompt`` path an Agent node's instruction links to, if any."""
+    instr = agent_parameter(node_data, "instruction")
+    value = instr.get("value") if instr else None
+    if isinstance(value, str) and value.startswith("@file:"):
+        return value[len("@file:"):].strip()
+    return None
+
+
+class AgentPromptLinkError(ValueError):
+    """An Agent node's ``instruction`` / ``query`` ``@file:`` links are inconsistent."""
+
+
+def agent_query_ref(node_data: Dict[str, Any]) -> Optional[str]:
+    """Return the ``.prompt`` path an Agent node's ``query`` links to, if any."""
+    query = agent_parameter(node_data, "query")
+    value = query.get("value") if query else None
+    if isinstance(value, str) and value.startswith("@file:"):
+        return value[len("@file:"):].strip()
+    return None
+
+
+def _same_prompt_ref(a: str, b: str) -> bool:
+    return posixpath.normpath(a.replace("\\", "/")) == posixpath.normpath(b.replace("\\", "/"))
+
+
+def check_agent_prompt_links(node_data: Dict[str, Any], *, has_user_block: Optional[bool] = None) -> None:
+    """Raise ``ValueError`` when an Agent node's ``instruction`` / ``query`` ``@file:`` links are inconsistent.
+
+    * ``query`` may only link to the same file as ``instruction``;
+    * ``query`` may not link to a file when ``instruction`` does not;
+    * when ``has_user_block`` is given: a file with a ``{{role "user"}}`` block must be
+      linked from ``query`` (if the node has one), and a file without it must not be.
+    """
+    instr_ref = agent_prompt_ref(node_data)
+    query_ref = agent_query_ref(node_data)
+    if query_ref is None:
+        if has_user_block and agent_parameter(node_data, "query") is not None:
+            raise AgentPromptLinkError(
+                f"{instr_ref} has a {{{{role \"user\"}}}} block but agent_parameters.query is not linked to it; "
+                f"set query.value to '@file:{instr_ref}' or remove the user block"
+            )
+        return
+    if instr_ref is None:
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but agent_parameters.instruction does not; "
+            "link both to the same .prompt file"
+        )
+    if not _same_prompt_ref(instr_ref, query_ref):
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but agent_parameters.instruction links to {instr_ref}; "
+            "link both to the same .prompt file"
+        )
+    if has_user_block is False:
+        raise AgentPromptLinkError(
+            f"agent_parameters.query links to {query_ref} but it has no {{{{role \"user\"}}}} block"
+        )
+
+
+def agent_model_to_dify_model(model_value: Any) -> Dict[str, Any]:
+    """Normalize an Agent node ``agent_parameters.model.value`` to the LLM-node ``data.model`` shape."""
+    v = model_value if isinstance(model_value, dict) else {}
+    out: Dict[str, Any] = {}
+    if v.get("provider"):
+        out["provider"] = str(v["provider"])
+    if v.get("model"):
+        out["name"] = str(v["model"])
+    if v.get("mode"):
+        out["mode"] = str(v["mode"])
+    if isinstance(v.get("completion_params"), dict):
+        out["completion_params"] = dict(v["completion_params"])
+    return out
+
+
+def dify_agent_node_to_dotprompt(
+    node: Dict[str, Any],
+    graph_nodes: Optional[List[Dict[str, Any]]] = None,
+    conversation_variables: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Serialize a Dify Agent node (``agent_parameters.instruction`` / ``query`` / ``model``) to `.prompt` format.
+
+    The instruction becomes the ``{{role "system"}}`` block and a string query the
+    ``{{role "user"}}`` block. Tools and other agent parameters stay in template.yml.
+    """
+    data = node.get("data") or {}
+    instr = agent_parameter(data, "instruction") or {}
+    query = agent_parameter(data, "query") or {}
+    instr_text = str(instr.get("value") or "")
+    query_text = query.get("value") if isinstance(query.get("value"), str) else None
+
+    texts = [instr_text] + ([query_text] if query_text is not None else [])
+    token_replacements, dify_inputs, input_schema = _alias_dify_refs(
+        texts,
+        graph_nodes=graph_nodes,
+        conversation_variables=conversation_variables,
+    )
+
+    def _convert_text(raw_text: str) -> str:
+        out = raw_text
+        for token, replacement in token_replacements.items():
+            out = out.replace(token, replacement)
+        return out
+
+    model_cfg = agent_model_to_dify_model((agent_parameter(data, "model") or {}).get("value"))
+    frontmatter: Dict[str, Any] = {}
+    dp_model = dify_model_to_dotprompt(model_cfg)
+    if dp_model:
+        frontmatter["model"] = dp_model
+    comp_params = model_cfg.get("completion_params")
+    if isinstance(comp_params, dict) and comp_params:
+        frontmatter["config"] = dict(comp_params)
+    if input_schema:
+        frontmatter["input"] = {"schema": input_schema}
+    frontmatter["dify.node_type"] = "agent"
+    frontmatter["dify.mode"] = str(model_cfg.get("mode") or "chat")
+    if model_cfg.get("provider"):
+        frontmatter["dify.provider"] = str(model_cfg["provider"])
+    if dify_inputs:
+        frontmatter["dify.inputs"] = dify_inputs
+    # Rendering strips the newlines around each message; keep the instruction's
+    # trailing ones (YAML `|` blocks end with one) so build output stays byte-identical.
+    trailing_newlines = len(instr_text) - len(instr_text.rstrip("\n"))
+    if trailing_newlines and instr_text.strip("\n"):
+        frontmatter["dify.instruction_trailing_newlines"] = trailing_newlines
+
+    body = f'{{{{role "system"}}}}\n{_convert_text(instr_text).strip(chr(10))}'
+    if query_text is not None:
+        body += f'\n\n{{{{role "user"}}}}\n{_convert_text(query_text).strip(chr(10))}'
+
+    fm_yaml = yaml.dump(
+        frontmatter,
+        Dumper=BlockDumper,
+        allow_unicode=True,
+        sort_keys=False,
+        width=120,
+    ).rstrip("\n")
+    return f"---\n{fm_yaml}\n---\n{body}\n"
+
+
+def render_dotprompt_with_dify_tokens(parsed_info: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Render a parsed `.prompt` with every input replaced by its Dify ``{{#selector#}}`` token."""
+    dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
+    input_tokens: Dict[str, str] = {}
+    for alias, selector in dify_inputs.items():
+        input_tokens[alias] = "{{#context#}}" if selector == "context" else f"{{{{#{selector}#}}}}"
+    for tv in parsed_info["template_vars"]:
+        if tv not in input_tokens and tv not in (parsed_info.get("input_default") or {}):
+            input_tokens.setdefault(tv, f"{{{{#{tv}#}}}}")
+    env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in parsed_info["env_vars"]}
+    rendered = _run_async(
+        Dotprompt().render(
+            parsed_info["source"],
+            DataArgument(input=input_tokens, context={"env": env_tokens}),
+        )
+    )
+    return _rendered_messages_to_dicts(rendered.messages, dify_roles=True)
+
+
+def split_agent_messages(
+    messages: List[Dict[str, str]],
+    *,
+    has_role_tags: bool,
+    source_name: Optional[str] = None,
+) -> Tuple[str, Optional[str]]:
+    """Split rendered `.prompt` messages into an Agent node ``(instruction, query)``.
+
+    ``system`` blocks form the instruction and ``user`` blocks the query (``None``
+    when absent). A body without role tags is the instruction alone.
+    """
+    if not has_role_tags:
+        return "\n\n".join(m["text"] for m in messages if m.get("text") is not None), None
+    unsupported = sorted({m["role"] for m in messages if m["role"] not in ("system", "user")})
+    if unsupported:
+        label = source_name or "Agent node prompt"
+        raise ValueError(
+            f"{label}: Agent node prompts support only {{{{role \"system\"}}}} (instruction) and "
+            f"{{{{role \"user\"}}}} (query) blocks; found {', '.join(unsupported)}"
+        )
+    instruction = "\n\n".join(m["text"] for m in messages if m["role"] == "system")
+    user_parts = [m["text"] for m in messages if m["role"] == "user"]
+    return instruction, ("\n\n".join(user_parts) if user_parts else None)
+
+
+def compile_dotprompt_into_agent_node(
+    prompt_path: str,
+    node_data: Dict[str, Any],
+    *,
+    info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compile a `.prompt` file back into an Agent node's ``instruction`` / ``query`` and sync its model."""
+    parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
+    messages = render_dotprompt_with_dify_tokens(parsed_info)
+    instruction, query = split_agent_messages(
+        messages,
+        has_role_tags=bool(parsed_info.get("has_role_tags")),
+        source_name=parsed_info.get("source_path") or prompt_path,
+    )
+    check_agent_prompt_links(node_data, has_user_block=query is not None)
+    trailing = parsed_info.get("dify_ext", {}).get("instruction_trailing_newlines")
+    if isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0:
+        instruction += "\n" * trailing
+
+    params = node_data.get("agent_parameters")
+    if not isinstance(params, dict):
+        params = {}
+        node_data["agent_parameters"] = params
+
+    instr_param = params.get("instruction") if isinstance(params.get("instruction"), dict) else {"type": "mixed"}
+    instr_param["value"] = instruction
+    params["instruction"] = instr_param
+
+    if query is not None:
+        query_param = params.get("query") if isinstance(params.get("query"), dict) else None
+        if query_param is None:
+            query_param = {"type": "mixed"}
+            params["query"] = query_param
+        query_param["value"] = query
+
+    has_model_fields = any(
+        parsed_info.get(k) for k in ("model", "dify_provider", "dify_mode", "config")
+    )
+    if has_model_fields:
+        model_param = params.get("model") if isinstance(params.get("model"), dict) else {"type": "constant"}
+        model_value = model_param.get("value") if isinstance(model_param.get("value"), dict) else {}
+        merged = dotprompt_model_to_dify(
+            parsed_info.get("model"),
+            agent_model_to_dify_model(model_value),
+            dify_provider=parsed_info.get("dify_provider"),
+            dify_mode=parsed_info.get("dify_mode"),
+            dp_config=parsed_info.get("config"),
+        )
+        for src, dst in (("provider", "provider"), ("name", "model"), ("mode", "mode"), ("completion_params", "completion_params")):
+            if src in merged:
+                model_value[dst] = merged[src]
+        model_param["value"] = model_value
+        params["model"] = model_param
+
+    return parsed_info
+
+
 __all__ = [
     "DIFY_TEMPLATE_REF",
+    "agent_model_to_dify_model",
+    "agent_parameter",
+    "agent_prompt_ref",
+    "agent_query_ref",
+    "AgentPromptLinkError",
+    "check_agent_prompt_links",
+    "compile_dotprompt_into_agent_node",
+    "dify_agent_node_to_dotprompt",
+    "render_dotprompt_with_dify_tokens",
+    "split_agent_messages",
     "DotpromptError",
     "ENV_CONTEXT_REF",
     "FrontmatterError",

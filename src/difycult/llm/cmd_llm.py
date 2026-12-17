@@ -15,7 +15,7 @@ from difycult.llm.runner import compare_llm_reports, run_llm_evals
 
 eval_app = typer.Typer(
     name="eval",
-    help="Extract LLM Dotprompts and generate, run, analyze, and compare LLM node evaluations (pydantic-evals).",
+    help="Extract LLM/Agent node Dotprompts and generate, run, analyze, and compare their evaluations (pydantic-evals).",
     no_args_is_help=True,
 )
 
@@ -23,20 +23,22 @@ eval_app = typer.Typer(
 @eval_app.command("status")
 def cmd_llm_status(
     ctx: typer.Context,
-    as_json: Annotated[bool, typer.Option("--json", help="Output LLM node status as JSON.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Output LLM/Agent node status as JSON.")] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Inspect LLM nodes in template.yml, their prompt extraction status, and eval datasets."""
+    """Inspect LLM and Agent nodes in template.yml, their prompt extraction status, and eval datasets."""
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
 
     def _run() -> int:
         nodes = inspect_llm_nodes(workflow_dir=wf_dir)
         payload = {
             "workflow_dir": wf_dir,
-            "llm_node_count": len(nodes),
+            "llm_node_count": sum(1 for n in nodes if n.get("source_kind") != "agent_node"),
+            "agent_node_count": sum(1 for n in nodes if n.get("source_kind") == "agent_node"),
             "nodes": [
                 {
                     "node_id": n["node_id"],
+                    "kind": "agent" if n.get("source_kind") == "agent_node" else "llm",
                     "title": n["title"],
                     "slug": n["slug"],
                     "prompt_format": n.get("prompt_format"),
@@ -50,6 +52,11 @@ def cmd_llm_status(
                     "eval_rel_path": n["eval_rel_path"],
                     "eval_status": n["eval_status"],
                     "eval_case_count": n["eval_case_count"],
+                    **(
+                        {"tools": [t["name"] for t in n.get("tools") or []]}
+                        if n.get("source_kind") == "agent_node"
+                        else {}
+                    ),
                 }
                 for n in nodes
             ],
@@ -59,14 +66,15 @@ def cmd_llm_status(
             return 0
 
         if not nodes:
-            typer.echo("No LLM nodes found in template.yml.")
+            typer.echo("No LLM or Agent nodes found in template.yml.")
             return 0
 
-        typer.echo(f"LLM nodes: {len(nodes)} total")
+        typer.echo(f"LLM/Agent nodes: {len(nodes)} total")
         for n in payload["nodes"]:
+            tools_note = f", tools={n['tools']}" if "tools" in n else ""
             typer.echo(
-                f"  [{n['prompt_status']:9} | eval:{n['eval_status']:7}] "
-                f"{n['title']} (slug={n['slug']}, id={n['node_id']}, inputs={n['input_vars']})"
+                f"  [{n['kind']:5} | {n['prompt_status']:9} | eval:{n['eval_status']:7}] "
+                f"{n['title']} (slug={n['slug']}, id={n['node_id']}, inputs={n['input_vars']}{tools_note})"
             )
         return 0
 
@@ -78,12 +86,12 @@ def cmd_llm_extract(
     ctx: typer.Context,
     node: Annotated[
         Optional[List[str]],
-        typer.Option("--node", help="Target LLM node slug, node ID, or title (repeatable)."),
+        typer.Option("--node", help="Target LLM/Agent node slug, node ID, or title (repeatable)."),
     ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Preview extraction without writing files.")] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Extract inline LLM prompts from template.yml into Dotprompt files (prompts/<slug>.prompt)."""
+    """Extract inline LLM prompts and Agent instructions from template.yml into Dotprompt files (prompts/<slug>.prompt)."""
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
     run_guarded(
         lambda: (
@@ -102,13 +110,13 @@ def cmd_llm_generate(
     ctx: typer.Context,
     node: Annotated[
         Optional[List[str]],
-        typer.Option("--node", help="Target LLM node slug, node ID, or title (repeatable)."),
+        typer.Option("--node", help="Target LLM/Agent node slug, node ID, or title (repeatable)."),
     ] = None,
     force: Annotated[bool, typer.Option("--force", help="Overwrite existing llm_evals/eval_<slug>.yaml files.")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Preview dataset generation without writing files.")] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Generate starter pydantic-evals datasets (llm_evals/eval_<slug>.yaml) for LLM nodes."""
+    """Generate starter pydantic-evals datasets (llm_evals/eval_<slug>.yaml) for LLM/Agent nodes (plus Agent tool mocks)."""
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
     run_guarded(
         lambda: (
@@ -128,7 +136,7 @@ def cmd_llm_run(
     ctx: typer.Context,
     node: Annotated[
         Optional[List[str]],
-        typer.Option("--node", help="Target LLM node slug, node ID, or title (repeatable)."),
+        typer.Option("--node", help="Target LLM/Agent node slug, node ID, or title (repeatable)."),
     ] = None,
     case: Annotated[
         Optional[List[str]],
@@ -150,9 +158,16 @@ def cmd_llm_run(
         Optional[int],
         typer.Option("--concurrency", help="Max concurrent pydantic-evals case evaluations."),
     ] = None,
+    live_tools: Annotated[
+        bool,
+        typer.Option(
+            "--live-tools",
+            help="Agent nodes: call the MCP servers in llm_evals/tools_<slug>.yaml instead of mocked tools.",
+        ),
+    ] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Run pydantic-evals evaluations for extracted/inline LLM nodes."""
+    """Run pydantic-evals evaluations for extracted/inline LLM and Agent nodes."""
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
     run_guarded(
         lambda: run_llm_evals(
@@ -163,6 +178,7 @@ def cmd_llm_run(
             judge_model=judge_model,
             dry_run=dry_run,
             concurrency=concurrency,
+            live_tools=live_tools,
         )[0]
     )
 

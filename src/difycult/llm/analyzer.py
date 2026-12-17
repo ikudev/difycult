@@ -51,7 +51,14 @@ def _classify_llm_case(rec: Dict[str, Any]) -> Dict[str, Any]:
 
     if task_error:
         msg = str(task_error)
-        if "Missing input" in msg or "Missing prompt file" in msg or "Invalid Dotprompt" in msg:
+        if "request_limit" in msg or "UsageLimitExceeded" in msg:
+            category = "agent_iteration_limit"
+            ev_name = "model_call"
+            action = (
+                "The Agent node hit agent_parameters.maximum_iterations: tighten the tool-use guidance in "
+                "prompts/<slug>.prompt, check that tool mocks return usable results, or raise the limit."
+            )
+        elif "Missing input" in msg or "Missing prompt file" in msg or "Invalid Dotprompt" in msg:
             category = "prompt_render_error"
             ev_name = "prompt_render"
             action = (
@@ -78,7 +85,25 @@ def _classify_llm_case(rec: Dict[str, Any]) -> Dict[str, Any]:
             ((n, info) for n, info in failed_assertions if "LLMJudge" in n or "Judge" in n),
             None,
         )
-        if schema_fail is not None:
+        mock_fail = next(((n, info) for n, info in failed_assertions if "ToolMocksCovered" in n), None)
+        tool_fail = next(((n, info) for n, info in failed_assertions if "ToolCalls" in n), None)
+        if mock_fail is not None:
+            category = "tool_mock_missing"
+            ev_name, info = mock_fail
+            reason = str(info.get("reason") or "Unmocked tool call")
+            action = (
+                "Add a matching entry under mocks.<tool> in llm_evals/tools_<slug>.yaml (or the case's "
+                "_tool_mocks), or tighten the instruction if the call itself is wrong."
+            )
+        elif tool_fail is not None:
+            category = "tool_call_mismatch"
+            ev_name, info = tool_fail
+            reason = str(info.get("reason") or "Tool-call sequence mismatch")
+            action = (
+                "Refine tool-use guidance (when/which tools, arguments, stop conditions) in the Agent "
+                "instruction in prompts/<slug>.prompt, or correct the ToolCalls expectation."
+            )
+        elif schema_fail is not None:
             category = "schema_validation_error"
             ev_name, info = schema_fail
             reason = str(info.get("reason") or "JSON schema validation failed")

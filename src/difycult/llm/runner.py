@@ -1,4 +1,4 @@
-"""Run and compare pydantic-evals evaluations for Dify LLM nodes."""
+"""Run and compare pydantic-evals evaluations for Dify LLM and Agent nodes."""
 from __future__ import annotations
 
 import json
@@ -12,6 +12,14 @@ from pydantic_evals import Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext, LLMJudge
 
 from difycult.core.config import load_workflow_env, require_workflow_dir
+from difycult.llm.agent_eval import (
+    CUSTOM_EVALUATOR_TYPES,
+    TOOL_MOCKS_KEY,
+    ToolMocksCovered,
+    execute_agent_node_call,
+    load_tools_fixture,
+    tools_fixture_rel_path,
+)
 from difycult.llm.dotprompt import dotprompt_model_to_pydantic, normalize_dotprompt_config
 from difycult.llm.prompts import inspect_llm_nodes, match_llm_nodes, render_llm_messages
 
@@ -142,6 +150,13 @@ def _execute_llm_node_call(
     return str(result.output)
 
 
+def _prompt_inputs(inputs: Any) -> Any:
+    """Case inputs without the Agent-only ``_tool_mocks`` key."""
+    if isinstance(inputs, dict) and TOOL_MOCKS_KEY in inputs:
+        return {k: v for k, v in inputs.items() if k != TOOL_MOCKS_KEY}
+    return inputs
+
+
 def _apply_judge_model(evaluators: list[Any], judge_model: Optional[str]) -> list[Any]:
     if not judge_model:
         return evaluators
@@ -163,15 +178,22 @@ def run_llm_evals(
     judge_model: Optional[str] = None,
     dry_run: bool = False,
     concurrency: Optional[int] = None,
+    live_tools: bool = False,
     task_factory: Optional[Callable[[Dict[str, Any]], Callable[[Dict[str, Any]], str]]] = None,
 ) -> tuple[int, Dict[str, Any]]:
-    """Run pydantic-evals datasets for one or more Dify LLM nodes."""
+    """Run pydantic-evals datasets for one or more Dify LLM or Agent nodes.
+
+    Agent node tools return mocks from ``llm_evals/tools_<slug>.yaml`` (and each
+    case's ``_tool_mocks``) unless ``live_tools`` connects to its ``mcp_servers``.
+    ``task_factory`` replaces the model call (used by tests); it receives the
+    node info and returns a ``task(inputs) -> str`` function.
+    """
     wf_dir = require_workflow_dir(workflow_dir)
     load_workflow_env(wf_dir)
 
     all_llm = inspect_llm_nodes(wf_dir)
     if not all_llm:
-        raise ValueError(f"No LLM nodes found in {wf_dir}")
+        raise ValueError(f"No LLM or Agent nodes found in {wf_dir}")
     selected = match_llm_nodes(all_llm, nodes) if nodes else all_llm
 
     resolved_judge = judge_model or os.environ.get("DIFYCULT_JUDGE_MODEL", "").strip() or None
@@ -188,7 +210,15 @@ def run_llm_evals(
                 f"Run 'difycult eval generate --node {node_info['slug']}' first."
             )
 
-        dataset = Dataset[dict[str, Any], str, dict[str, Any]].from_file(eval_path)
+        dataset = Dataset[dict[str, Any], str, dict[str, Any]].from_file(
+            eval_path, custom_evaluator_types=CUSTOM_EVALUATOR_TYPES
+        )
+        is_agent = node_info.get("source_kind") == "agent_node"
+        fixture = (
+            load_tools_fixture(os.path.join(wf_dir, tools_fixture_rel_path(node_info["slug"])))
+            if is_agent
+            else None
+        )
         if case_filter is not None:
             dataset.cases = [c for c in dataset.cases if c.name in case_filter]
         if not dataset.cases:
@@ -196,7 +226,7 @@ def run_llm_evals(
 
         if dry_run:
             for c in dataset.cases:
-                rendered = render_llm_messages(node_info, c.inputs)
+                rendered = render_llm_messages(node_info, _prompt_inputs(c.inputs))
                 all_case_records.append(
                     {
                         "node_slug": node_info["slug"],
@@ -214,6 +244,7 @@ def run_llm_evals(
                 {
                     "node_slug": node_info["slug"],
                     "node_title": node_info["title"],
+                    "node_kind": "agent" if is_agent else "llm",
                     "cases": len(dataset.cases),
                     "passed": len(dataset.cases),
                     "failed": 0,
@@ -231,13 +262,21 @@ def run_llm_evals(
                 override=model,
                 dotprompt_model=node_info.get("dotprompt_model"),
             )
-            task_fn = lambda inputs, _ni=node_info, _ms=model_used: _execute_llm_node_call(
-                _ni, inputs, model_spec=_ms
-            )
+            if is_agent:
+                task_fn = lambda inputs, _ni=node_info, _ms=model_used, _fx=fixture: execute_agent_node_call(
+                    _ni, inputs, model_spec=_ms, fixture=_fx, live_tools=live_tools
+                )
+            else:
+                task_fn = lambda inputs, _ni=node_info, _ms=model_used: _execute_llm_node_call(
+                    _ni, inputs, model_spec=_ms
+                )
 
         dataset.evaluators = _apply_judge_model(list(dataset.evaluators), resolved_judge)
         for c in dataset.cases:
             c.evaluators = _apply_judge_model(list(c.evaluators), resolved_judge)
+
+        if is_agent and not live_tools and node_info.get("tools"):
+            dataset.evaluators.append(ToolMocksCovered())
 
         if node_info.get("structured_output_enabled") and isinstance(node_info.get("structured_output_schema"), dict):
             dataset.evaluators.append(ValidJsonSchemaEvaluator(schema=node_info["structured_output_schema"]))
@@ -273,21 +312,22 @@ def run_llm_evals(
             else:
                 node_failed += 1
 
-            all_case_records.append(
-                {
-                    "node_slug": node_info["slug"],
-                    "node_title": node_info["title"],
-                    "case_name": cr.name,
-                    "inputs": cr.inputs,
-                    "output": cr.output,
-                    "passed": passed,
-                    "task_duration": cr.task_duration,
-                    "assertions": assertions_json,
-                    "scores": scores_json,
-                    "evaluator_failures": eval_failures,
-                    "task_error": None,
-                }
-            )
+            record = {
+                "node_slug": node_info["slug"],
+                "node_title": node_info["title"],
+                "case_name": cr.name,
+                "inputs": cr.inputs,
+                "output": cr.output,
+                "passed": passed,
+                "task_duration": cr.task_duration,
+                "assertions": assertions_json,
+                "scores": scores_json,
+                "evaluator_failures": eval_failures,
+                "task_error": None,
+            }
+            if is_agent:
+                record["tool_calls"] = (cr.attributes or {}).get("tool_calls")
+            all_case_records.append(record)
 
         for fail in report.failures:
             node_failed += 1
@@ -311,6 +351,7 @@ def run_llm_evals(
             {
                 "node_slug": node_info["slug"],
                 "node_title": node_info["title"],
+                "node_kind": "agent" if is_agent else "llm",
                 "model": model_used,
                 "cases": node_passed + node_failed,
                 "passed": node_passed,

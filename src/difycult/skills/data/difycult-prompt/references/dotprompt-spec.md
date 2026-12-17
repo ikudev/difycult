@@ -36,6 +36,8 @@ data:
 | `dify.provider` | Preserves original Dify plugin provider ID (e.g. `langgenius/openai/openai`) | Preserved unless provider prefix changes in `model:` |
 | `dify.inputs` | Maps clean Handlebars names (`query`) back to Dify selectors (`1001.query`, `sys.user_id`, `context`) | Rendered back into `{{#node.var#}}` on `build` |
 | `dify.message_ids` | Preserves original Dify `prompt_template[i].id` strings | Re-attached on `build` for clean round-trip diffs |
+| `dify.node_type` | `agent` marks an Agent node prompt (informational) | — |
+| `dify.instruction_trailing_newlines` | Agent nodes: trailing newlines of the original instruction | Re-appended on `build` so the instruction round-trips byte-for-byte |
 
 ### Picoschema quick reference (for `input.schema` & `output.schema`)
 
@@ -72,3 +74,48 @@ In a `make_template.py` workflow (`difycult.core.template_builder`), point an LL
 g.llm(2, "Summarize", prompt_file="l1_summarize", x=300, y=0)
 # sets prompt_template: "@file:prompts/l1_summarize.prompt"
 ```
+
+## 5. Agent nodes (`type: agent`)
+
+An Agent node's prompt lives in `agent_parameters`. Extraction moves the `instruction` (and a string `query`) into `prompts/a<N>_<title>.prompt`; everything else stays in `template.yml`:
+
+```yaml
+data:
+  type: agent
+  agent_strategy_provider_name: langgenius/agent/agent
+  agent_strategy_name: function_calling
+  agent_parameters:
+    model: { type: constant, value: { provider: langgenius/openai/openai, model: gpt-4o, mode: chat } }
+    tools: { type: constant, value: [ ... ] }          # stays here
+    instruction: { type: mixed, value: "@file:prompts/a1_support_agent.prompt" }
+    query: { type: mixed, value: "@file:prompts/a1_support_agent.prompt" }
+    maximum_iterations: { type: constant, value: 40 }   # stays here
+```
+
+```handlebars
+---
+model: openai/gpt-4o
+input:
+  schema:
+    topic: string
+    query: string
+dify.node_type: agent
+dify.mode: chat
+dify.provider: langgenius/openai/openai
+dify.inputs:
+  topic: 1001.topic
+  query: sys.query
+dify.instruction_trailing_newlines: 1
+---
+{{role "system"}}
+You are a support agent. Topic: {{topic}}. Always call `search_docs` before answering.
+
+{{role "user"}}
+{{query}}
+```
+
+- `{{role "system"}}` blocks compile to `instruction.value`; `{{role "user"}}` blocks compile to `query.value`. Other roles are rejected. Without role tags, the whole body is the instruction.
+- Link rules, enforced by `lint` and `build`: `query.value` may only link to the same file as `instruction.value`. A file with a `{{role "user"}}` block must be linked from `query`; a file without one leaves `query` inline in `template.yml` (e.g. a variable selector), and `eval run` renders that inline query as the user turn.
+- `model` / `config` / `dify.provider` / `dify.mode` sync into `agent_parameters.model.value` (`provider`, `model`, `mode`, `completion_params`); other model keys (`model_type`, `type`) are kept.
+- `dify.inputs` selectors must be `<node_id>.<var>` (`sys.*`, `env`, and `conversation.*` included); `context` is valid only for LLM nodes.
+- `lint` applies the same checks as for LLM node prompts and warns about inline Agent instructions.
