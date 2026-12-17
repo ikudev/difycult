@@ -28,7 +28,10 @@ def get_console_config(workflow_name: str = "", app_id: Optional[str] = None) ->
     }
     if csrf_token:
         headers["X-CSRF-Token"] = csrf_token
-        headers["Cookie"] = f"access_token={token}; csrf_token={csrf_token}"
+        cookie_parts = [f"access_token={token}", f"csrf_token={csrf_token}"]
+        if console_url.lower().startswith("https://"):
+            cookie_parts.extend([f"__Host-access_token={token}", f"__Host-csrf_token={csrf_token}"])
+        headers["Cookie"] = "; ".join(cookie_parts)
     return console_url, token, resolved_app_id, headers
 
 

@@ -417,6 +417,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             os.environ["DIFY_CONSOLE_TOKEN"] = "test-access-token"
             os.environ["DIFY_APP_ID"] = "app-uuid-456"
             os.environ.pop("DIFY_CONSOLE_CSRF_TOKEN", None)
+            orig_console_url = os.environ.get("DIFY_CONSOLE_API_URL")
 
             try:
                 _url, _tok, _aid, hdrs_no_csrf = get_console_config(app_id="app-uuid-456")
@@ -425,13 +426,24 @@ class TestPackageAndIfpkg(unittest.TestCase):
                 self.assertNotIn("Cookie", hdrs_no_csrf)
 
                 os.environ["DIFY_CONSOLE_CSRF_TOKEN"] = "csrf-secret-xyz"
-                _url, _tok, _aid, hdrs_with_csrf = get_console_config(app_id="app-uuid-456")
-                self.assertEqual(hdrs_with_csrf["Authorization"], "Bearer test-access-token")
-                self.assertEqual(hdrs_with_csrf["X-CSRF-Token"], "csrf-secret-xyz")
+                os.environ["DIFY_CONSOLE_API_URL"] = "http://127.0.0.1:18080/console/api"
+                _url, _tok, _aid, hdrs_http = get_console_config(app_id="app-uuid-456")
+                self.assertEqual(hdrs_http["Authorization"], "Bearer test-access-token")
+                self.assertEqual(hdrs_http["X-CSRF-Token"], "csrf-secret-xyz")
                 self.assertEqual(
-                    hdrs_with_csrf["Cookie"],
+                    hdrs_http["Cookie"],
                     "access_token=test-access-token; csrf_token=csrf-secret-xyz",
                 )
+
+                os.environ["DIFY_CONSOLE_API_URL"] = "https://cloud.dify.ai/console/api"
+                _url, _tok, _aid, hdrs_https = get_console_config(app_id="app-uuid-456")
+                expected_https_cookie = (
+                    "access_token=test-access-token; csrf_token=csrf-secret-xyz; "
+                    "__Host-access_token=test-access-token; __Host-csrf_token=csrf-secret-xyz"
+                )
+                self.assertEqual(hdrs_https["Authorization"], "Bearer test-access-token")
+                self.assertEqual(hdrs_https["X-CSRF-Token"], "csrf-secret-xyz")
+                self.assertEqual(hdrs_https["Cookie"], expected_https_cookie)
 
                 captured_reqs: list = []
 
@@ -450,12 +462,13 @@ class TestPackageAndIfpkg(unittest.TestCase):
                 req = captured_reqs[-1]
                 self.assertEqual(req.get_header("Authorization"), "Bearer test-access-token")
                 self.assertEqual(req.get_header("X-csrf-token"), "csrf-secret-xyz")
-                self.assertEqual(
-                    req.get_header("Cookie"),
-                    "access_token=test-access-token; csrf_token=csrf-secret-xyz",
-                )
+                self.assertEqual(req.get_header("Cookie"), expected_https_cookie)
             finally:
                 os.environ.pop("DIFY_CONSOLE_CSRF_TOKEN", None)
+                if orig_console_url is None:
+                    os.environ.pop("DIFY_CONSOLE_API_URL", None)
+                else:
+                    os.environ["DIFY_CONSOLE_API_URL"] = orig_console_url
 
 
 if __name__ == "__main__":

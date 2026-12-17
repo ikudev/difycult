@@ -8,13 +8,13 @@ Use a local Python script (`~/.difycult/local-dify/bootstrap.py`, stdlib-only) t
 |---|---|---|
 | Setup status | `GET /console/api/setup` | `{"step": "not_started"}` on fresh DB; `{"step": "finished"}` after init |
 | Admin init | `POST /console/api/setup` | `{"email", "name", "password"}` (only works when `not_started`) |
-| Login | `POST /console/api/login` | `{"email", "password", "remember_me": true}`; sets `access_token` + `csrf_token` cookies (older Dify returns `data.access_token` in JSON) |
+| Login | `POST /console/api/login` | `{"email", "password", "remember_me": true}` (`password` Base64-encoded on current Dify, plaintext fallback on older Dify); returns `{"result": "success"}` and sets `access_token` + `csrf_token` cookies (`__Host-`-prefixed over HTTPS; older Dify returns `data.access_token` in JSON) |
 | Import DSL | `POST /console/api/apps/imports` | `{"mode": "yaml-content", "yaml_content": ...}` (pass `app_id` on re-import) |
 | Confirm pending import | `POST /console/api/apps/imports/{import_id}/confirm` | Needed when Dify returns `status == "pending"` (e.g., DSL version prompt) |
 | Publish workflow / chatflow | `POST /console/api/apps/{app_id}/workflows/publish` | Required before Service API (`e2e run`) works for `workflow` / `advanced-chat` |
 | List / create API key | `GET` / `POST /console/api/apps/{app_id}/api-keys` | Returns `{"token": "app-..."}` |
 
-> **CSRF & Cookie header requirement:** On Dify v1.9.2+, state-changing Console API calls require both `Cookie: access_token=<token>; csrf_token=<csrf>` and `X-CSRF-Token: <csrf>`. Store `DIFY_CONSOLE_CSRF_TOKEN` in `<workflow_dir>/.env` so `difycult deploy` and `difycult sync` send both headers automatically.
+> **CSRF & Cookie header requirement:** On Dify v1.9.2+, state-changing Console API calls require both `Cookie: access_token=<token>; csrf_token=<csrf>` and `X-CSRF-Token: <csrf>` (over HTTPS, Dify may prefix the cookie names with `__Host-`: `__Host-access_token`, `__Host-csrf_token`, which `difycult` includes automatically when `DIFY_CONSOLE_API_URL` uses `https://`). Store `DIFY_CONSOLE_CSRF_TOKEN` in `<workflow_dir>/.env` so `difycult deploy` and `difycult sync` send both headers automatically.
 
 ## 2. Reference `bootstrap.py` Script
 
@@ -27,16 +27,21 @@ Save to `~/.difycult/local-dify/bootstrap.py` and run:
 from __future__ import annotations
 
 import argparse
+import base64
 import http.cookiejar
 import json
 import os
+import re
 import secrets
 import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-import yaml  # only needed if reading template.yml; fallback to regex/json if absent
+try:
+    import yaml  # optional; falls back to stdlib parser below when absent
+except ImportError:
+    yaml = None
 
 
 _MODE_TO_KEY_VAR = {
@@ -76,9 +81,9 @@ class ConsoleClient:
 
     def _sync_cookies(self) -> None:
         for cookie in self.jar:
-            if cookie.name == "access_token" and cookie.value:
+            if cookie.name in ("access_token", "__Host-access_token") and cookie.value:
                 self.access_token = cookie.value
-            elif cookie.name == "csrf_token" and cookie.value:
+            elif cookie.name in ("csrf_token", "__Host-csrf_token") and cookie.value:
                 self.csrf_token = cookie.value
 
     def ensure_admin_and_login(self, admin_env_path: Path) -> None:
@@ -99,7 +104,11 @@ class ConsoleClient:
                 f"Local Dify is already initialized, but {admin_env_path} has no LOCAL_DIFY_PASSWORD."
             )
 
-        login_resp = self.request("POST", "/login", {"email": email, "password": password, "remember_me": True})
+        encoded_password = base64.b64encode(password.encode("utf-8")).decode("ascii")
+        try:
+            login_resp = self.request("POST", "/login", {"email": email, "password": encoded_password, "remember_me": True})
+        except RuntimeError:
+            login_resp = self.request("POST", "/login", {"email": email, "password": password, "remember_me": True})
         self._sync_cookies()
         if not self.access_token:
             data = login_resp.get("data") if isinstance(login_resp.get("data"), dict) else login_resp
@@ -150,9 +159,30 @@ def _is_remote_url(url: str) -> bool:
     return bool(u) and not (u.startswith("http://127.0.0.1") or u.startswith("http://localhost"))
 
 
+def _parse_app_block_stdlib(text: str) -> dict[str, str]:
+    """Minimal stdlib parser for top-level `app:` `name` and `mode` keys in template.yml."""
+    in_app = False
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if re.match(r"^app\s*:\s*(?:#.*)?$", line):
+            in_app = True
+            continue
+        if in_app:
+            if line and not line[0].isspace() and not line.startswith("#"):
+                break
+            m = re.match(r"^\s+(name|mode)\s*:\s*['\"]?([^'\"#]+?)['\"]?\s*(?:#.*)?$", line)
+            if m:
+                out[m.group(1)] = m.group(2).strip()
+    return out
+
+
 def _detect_app_mode_and_dsl(wf_dir: Path) -> tuple[str, Path]:
-    template = yaml.safe_load((wf_dir / "template.yml").read_text(encoding="utf-8")) or {}
-    app_block = template.get("app") or {}
+    raw_text = (wf_dir / "template.yml").read_text(encoding="utf-8")
+    if yaml is not None:
+        template = yaml.safe_load(raw_text) or {}
+        app_block = template.get("app") or {}
+    else:
+        app_block = _parse_app_block_stdlib(raw_text)
     app_name = str(app_block.get("name") or wf_dir.name)
     app_mode = str(app_block.get("mode") or "workflow").strip().lower()
     dsl_path = wf_dir / "dist" / f"{app_name}.yml"
