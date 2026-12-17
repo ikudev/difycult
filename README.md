@@ -89,8 +89,8 @@ uv run difycult --help
 | `difycult-scaffold`      | Create blank workflows, import `.yml`/`.yaml`/`.ifpkg`, pull via Console API or guide manual Studio export |
 | `difycult-develop`       | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
 | `difycult-test`          | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
-| `difycult-prompt`        | Generate, author, extract (`eval extract`), and refine Google Dotprompt files (`prompts/<slug>.prompt`) |
-| `difycult-eval-llm`      | Generate per-LLM-node `pydantic-evals` datasets (`eval generate`), run (`eval run`), analyze & fix failures, and compare runs |
+| `difycult-prompt`        | Generate, author, extract (`eval extract`), and refine Google Dotprompt files (`prompts/<slug>.prompt`) for LLM and Agent nodes |
+| `difycult-eval-llm`      | Generate per-LLM/Agent-node `pydantic-evals` datasets (`eval generate`), run (`eval run`, with tool mocks for Agent nodes), analyze & fix failures, and compare runs |
 | `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`e2e generate`), validate, run, analyze & fix failures, and write `report.md` |
 | `difycult-deploy`        | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
 
@@ -114,10 +114,13 @@ my-dify-workflow/
 ├── tests/                                 # Standard Python unittest tests for each Code node
 │   ├── __init__.py
 │   └── test_n1_main.py
-├── prompts/                               # Extracted LLM node Dotprompts (@file:prompts/<slug>.prompt)
-│   └── l1_summarize.prompt
-├── llm_evals/                             # Per-LLM-node pydantic-evals YAML suites & output/
+├── prompts/                               # Extracted LLM/Agent node Dotprompts (@file:prompts/<slug>.prompt)
+│   ├── l1_summarize.prompt
+│   └── a1_support_agent.prompt            # Agent node instruction + query
+├── llm_evals/                             # Per-LLM/Agent-node pydantic-evals YAML suites & output/
 │   ├── eval_l1_summarize.yaml
+│   ├── eval_a1_support_agent.yaml
+│   ├── tools_a1_support_agent.yaml        # Agent node tool mocks (and optional MCP servers)
 │   └── output/
 └── e2e/                                   # E2E tests against the Dify Workflow API
     ├── test_spec.md                       # Optional Markdown test specification
@@ -154,10 +157,10 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`test generate`**   | Test        | `difycult test generate [--node <name>] [--replace-stubs] [--force] [--dry-run]`              | Generate zero-dependency `unittest` files from `template.yml` contracts.                                 |
 | **`test run`**        | Test        | `difycult test run [--node <name>] [unittest args...]`                                        | Run unit tests (`tests/`) for all or selected Code nodes.                                                  |
 | **`test evaluate`**   | Test        | `difycult test evaluate [--node <name>] [--strict] [--json]`                                  | Run unit tests, audit test quality & Dify sandbox rules, and cluster failures for fixing.                  |
-| **`eval status`**             | Eval (LLM)  | `difycult eval status [--json]`                                                                      | Inspect LLM nodes, Dotprompt extraction status, and `pydantic-evals` dataset readiness.              |
-| **`eval extract`**            | Eval (LLM)  | `difycult eval extract [--node <name>] [--dry-run]`                                                  | Extract inline LLM prompts into Google Dotprompt files (`prompts/<slug>.prompt`).                  |
-| **`eval generate`**           | Eval (LLM)  | `difycult eval generate [--node <name>] [--force] [--dry-run]`                                       | Generate starter `pydantic-evals` YAML datasets (`llm_evals/eval_<slug>.yaml`).                     |
-| **`eval run`**                | Eval (LLM)  | `difycult eval run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run]`                    | Run `pydantic-evals` for individual LLM nodes (with `--dry-run` placeholder validation).             |
+| **`eval status`**             | Eval (LLM)  | `difycult eval status [--json]`                                                                      | Inspect LLM and Agent nodes, Dotprompt extraction status, and `pydantic-evals` dataset readiness.    |
+| **`eval extract`**            | Eval (LLM)  | `difycult eval extract [--node <name>] [--dry-run]`                                                  | Extract inline LLM prompts and Agent instructions into Dotprompt files (`prompts/<slug>.prompt`).  |
+| **`eval generate`**           | Eval (LLM)  | `difycult eval generate [--node <name>] [--force] [--dry-run]`                                       | Generate starter `pydantic-evals` YAML datasets (`llm_evals/eval_<slug>.yaml`, plus Agent tool mocks). |
+| **`eval run`**                | Eval (LLM)  | `difycult eval run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run] [--live-tools]`     | Run `pydantic-evals` for individual LLM/Agent nodes (Agent tools mocked unless `--live-tools`).      |
 | **`eval analyze`**            | Eval (LLM)  | `difycult eval analyze [<report_or_run_dir>] [--json]`                                               | Analyze an LLM eval run report and cluster failures for prompt fixing.                               |
 | **`eval compare`**            | Eval (LLM)  | `difycult eval compare <baseline.json> <candidate.json> [--json]`                                    | Compare two LLM eval `report.json` files for regressions and fixes.                                  |
 | **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, and `prompts/*.prompt` refs, signatures, & secrets.   |

@@ -19,6 +19,9 @@ from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
     _run_async,
+    agent_parameter,
+    agent_prompt_ref,
+    compile_dotprompt_into_agent_node,
     compile_dotprompt_into_dify_node,
     compile_dotprompt_into_model_config,
     extract_template_vars_and_env,
@@ -386,6 +389,65 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 f"{label(owner_id)} {where}: {label(ref_node)} does not declare '{top}' (declares {sorted(declared)})"
             )
 
+    def check_dotprompt(nid, data, rel, compile_fn, *, allow_context):
+        """Validate a node's linked `.prompt` file; return ``(dp_info, compiled_data)`` or ``None`` on error."""
+        prompt_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
+        if not os.path.isfile(prompt_path):
+            errors.append(f"{label(nid)} @file prompt target missing: {prompt_path}")
+            return None
+        try:
+            dp_info = parse_dotprompt_file(prompt_path)
+        except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+            errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
+            return None
+
+        raw_dify_tokens = dp_info.get("raw_dify_tokens") or []
+        for bad_tok in raw_dify_tokens:
+            errors.append(
+                f"{label(nid)} {rel}: raw Dify token '{bad_tok}' in Dotprompt body; "
+                "use {{var}} + dify.inputs (or {{@env.NAME}}) instead"
+            )
+        if raw_dify_tokens:
+            return None
+
+        compiled_data = copy.deepcopy(data)
+        try:
+            compile_fn(prompt_path, compiled_data, info=dp_info)
+        except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+            errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
+            return None
+
+        dify_inputs = dp_info.get("dify_inputs") or {}
+        input_default = dp_info.get("input_default") or {}
+        for alias, selector in dify_inputs.items():
+            if selector == "context":
+                if not allow_context:
+                    errors.append(
+                        f"{label(nid)} {rel}: dify.inputs.{alias}='context' is only valid for LLM nodes"
+                    )
+                elif not (isinstance(data.get("context"), dict) and data["context"].get("enabled")):
+                    warnings.append(
+                        f"{label(nid)} {rel}: dify.inputs.{alias}='context' but node context is disabled"
+                    )
+                continue
+            if "." not in selector:
+                expected = "'<node_id>.<var>' or 'context'" if allow_context else "'<node_id>.<var>'"
+                errors.append(f"{label(nid)} {rel}: dify.inputs.{alias}='{selector}' must be {expected}")
+                continue
+            ref_node, ref_var = selector.split(".", 1)
+            check_ref(nid, ref_node, ref_var, f"dify.inputs.{alias} in {rel}")
+
+        for ev_name in dp_info.get("env_vars") or []:
+            check_ref(nid, "env", ev_name, f"{{{{@env.{ev_name}}}}} in {rel}")
+
+        for tvar in dp_info.get("template_vars") or []:
+            if tvar not in dify_inputs and tvar not in input_default:
+                errors.append(
+                    f"{label(nid)} {rel}: unmapped template variable '{{{{{tvar}}}}}' "
+                    "(add to dify.inputs or input.default)"
+                )
+        return dp_info, compiled_data
+
     for nid, n in by_id.items():
         data = n.get("data", {})
         for path, k, v in _walk(data):
@@ -424,62 +486,55 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
             )
             continue
 
+        if t == "agent":
+            rel = agent_prompt_ref(data)
+            if rel:
+                checked = check_dotprompt(nid, data, rel, compile_dotprompt_into_agent_node, allow_context=False)
+                if checked is None:
+                    continue
+                dp_info, compiled_data = checked
+                resolved_msgs = [
+                    (role, str((agent_parameter(compiled_data, key) or {}).get("value") or ""))
+                    for role, key in (("system", "instruction"), ("user", "query"))
+                    if isinstance((agent_parameter(compiled_data, key) or {}).get("value"), str)
+                ]
+                _check_code_prompt_generation(
+                    nid,
+                    label,
+                    by_id,
+                    resolved_msgs,
+                    errors,
+                    dify_inputs=dp_info.get("dify_inputs") or {},
+                )
+                continue
+            query = agent_parameter(data, "query") or {}
+            if isinstance(query.get("value"), str) and query["value"].startswith("@file:"):
+                errors.append(
+                    f"{label(nid)} agent_parameters.query links to {query['value'][len('@file:'):].strip()} "
+                    "but agent_parameters.instruction does not; link both to the same .prompt file"
+                )
+                continue
+            instr = agent_parameter(data, "instruction") or {}
+            instr_text = instr.get("value")
+            if isinstance(instr_text, str) and instr_text.strip():
+                warnings.append(
+                    f"{label(nid)} has an inline Agent instruction instead of @file: (run 'difycult eval extract' or move it to prompts/)"
+                )
+                resolved_msgs = [("system", instr_text)]
+                if isinstance(query.get("value"), str):
+                    resolved_msgs.append(("user", query["value"]))
+                _check_code_prompt_generation(nid, label, by_id, resolved_msgs, errors)
+            continue
+
         if t == "llm":
             pt = data.get("prompt_template")
             if isinstance(pt, str) and pt.startswith("@file:"):
                 rel = pt[len("@file:"):].strip()
-                prompt_path = os.path.join(workflow_dir, rel.replace("/", os.sep))
-                if not os.path.isfile(prompt_path):
-                    errors.append(f"{label(nid)} @file prompt target missing: {prompt_path}")
+                checked = check_dotprompt(nid, data, rel, compile_dotprompt_into_dify_node, allow_context=True)
+                if checked is None:
                     continue
-                try:
-                    dp_info = parse_dotprompt_file(prompt_path)
-                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
-                    errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
-                    continue
-
-                raw_dify_tokens = dp_info.get("raw_dify_tokens") or []
-                for bad_tok in raw_dify_tokens:
-                    errors.append(
-                        f"{label(nid)} {rel}: raw Dify token '{bad_tok}' in Dotprompt body; "
-                        "use {{var}} + dify.inputs (or {{@env.NAME}}) instead"
-                    )
-                if raw_dify_tokens:
-                    continue
-
-                compiled_data = copy.deepcopy(data)
-                try:
-                    compile_dotprompt_into_dify_node(prompt_path, compiled_data, info=dp_info)
-                except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
-                    errors.append(f"{label(nid)} {rel}: invalid Dotprompt: {exc}")
-                    continue
-
+                dp_info, compiled_data = checked
                 dify_inputs = dp_info.get("dify_inputs") or {}
-                input_default = dp_info.get("input_default") or {}
-                for alias, selector in dify_inputs.items():
-                    if selector == "context":
-                        if not (isinstance(data.get("context"), dict) and data["context"].get("enabled")):
-                            warnings.append(
-                                f"{label(nid)} {rel}: dify.inputs.{alias}='context' but node context is disabled"
-                            )
-                        continue
-                    if "." not in selector:
-                        errors.append(
-                            f"{label(nid)} {rel}: dify.inputs.{alias}='{selector}' must be '<node_id>.<var>' or 'context'"
-                        )
-                        continue
-                    ref_node, ref_var = selector.split(".", 1)
-                    check_ref(nid, ref_node, ref_var, f"dify.inputs.{alias} in {rel}")
-
-                for ev_name in dp_info.get("env_vars") or []:
-                    check_ref(nid, "env", ev_name, f"{{{{@env.{ev_name}}}}} in {rel}")
-
-                for tvar in dp_info.get("template_vars") or []:
-                    if tvar not in dify_inputs and tvar not in input_default:
-                        errors.append(
-                            f"{label(nid)} {rel}: unmapped template variable '{{{{{tvar}}}}}' "
-                            "(add to dify.inputs or input.default)"
-                        )
 
                 compiled_pt = compiled_data.get("prompt_template")
                 compiled_msgs = (

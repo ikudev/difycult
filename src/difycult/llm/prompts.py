@@ -1,4 +1,4 @@
-"""Inspect, extract, and render Dify LLM node Dotprompt files and placeholders."""
+"""Inspect, extract, and render Dify LLM and Agent node Dotprompt files and placeholders."""
 from __future__ import annotations
 
 import os
@@ -13,15 +13,19 @@ from difycult.core.config import (
     is_model_config_dsl,
     require_workflow_dir,
 )
+from difycult.llm.agent_eval import agent_max_iterations, agent_tool_definitions
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
+    agent_model_to_dify_model,
+    agent_parameter,
+    agent_prompt_ref,
     dotprompt_model_to_dify,
     extract_template_vars_and_env,
     parse_dotprompt_source,
     render_dotprompt_messages,
 )
-from difycult.scaffold.unpack import _existing_prompt_map, _slugify, extract_prompts_in_dsl
+from difycult.scaffold.unpack import _existing_prompt_map, _slugify, agent_prompt_slug, extract_prompts_in_dsl
 from difycult.test.runner import find_template_file
 
 TEMPLATE_REF = re.compile(r"\{\{#([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)#\}\}")
@@ -120,8 +124,121 @@ def _dotprompt_input_vars(dp_info: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _inspect_agent_node(wf_dir: str, node: Dict[str, Any], agent_idx: int) -> Dict[str, Any]:
+    """Describe an Agent node (instruction/query prompt, model, tools) in the same shape as LLM nodes."""
+    data = node.get("data") or {}
+    nid = str(node.get("id", ""))
+    title = str(data.get("title") or f"agent_{agent_idx}")
+    dsl_model = agent_model_to_dify_model((agent_parameter(data, "model") or {}).get("value"))
+    rel = agent_prompt_ref(data)
+
+    common: Dict[str, Any] = {
+        "node_id": nid,
+        "source_kind": "agent_node",
+        "title": title,
+        "tools": agent_tool_definitions(data),
+        "max_iterations": agent_max_iterations(data),
+        "structured_output_enabled": False,
+        "structured_output_schema": None,
+    }
+
+    if rel:
+        slug = os.path.splitext(os.path.basename(rel))[0] or agent_prompt_slug(agent_idx, title, nid)
+        abs_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+        dp_info: Dict[str, Any] = {}
+        dp_error: Optional[str] = None
+        prompt_source = ""
+        missing_files: List[str] = []
+        if not os.path.isfile(abs_path):
+            prompt_status = "missing_file"
+            missing_files.append(rel)
+        else:
+            with open(abs_path, encoding="utf-8") as pf:
+                prompt_source = pf.read()
+            try:
+                dp_info = parse_dotprompt_source(prompt_source, source_name=rel)
+                prompt_status = "extracted"
+            except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                prompt_status = "invalid"
+                dp_error = str(exc)
+
+        eff_model = dict(dsl_model)
+        if dp_info:
+            eff_model = dotprompt_model_to_dify(
+                dp_info.get("model"),
+                eff_model,
+                dify_provider=dp_info.get("dify_provider"),
+                dify_mode=dp_info.get("dify_mode"),
+                dp_config=dp_info.get("config"),
+            )
+        input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+        eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+        return {
+            **common,
+            "slug": slug,
+            "prompt_format": "dotprompt",
+            "prompt_status": prompt_status,
+            "prompt_file": rel,
+            "prompt_source": prompt_source,
+            "dotprompt": dp_info,
+            "dotprompt_error": dp_error,
+            "dotprompt_model": dp_info.get("model"),
+            "input_schema": dp_info.get("input_schema"),
+            "input_default": dp_info.get("input_default"),
+            "output_format": dp_info.get("output_format"),
+            "missing_files": missing_files,
+            "messages": [
+                {
+                    "role": "dotprompt",
+                    "source": f"@file:{rel}",
+                    "file_rel": rel,
+                    "text": (dp_info.get("parsed").template if dp_info.get("parsed") else prompt_source),
+                }
+            ],
+            "placeholders": input_vars,
+            "input_vars": input_vars,
+            "model": eff_model,
+            "eval_rel_path": eval_rel,
+            "eval_path": eval_path,
+            "eval_status": eval_status,
+            "eval_case_count": eval_case_count,
+        }
+
+    slug = agent_prompt_slug(agent_idx, title, nid)
+    messages: List[Dict[str, Any]] = []
+    for role, key in (("system", "instruction"), ("user", "query")):
+        value = (agent_parameter(data, key) or {}).get("value")
+        if isinstance(value, str):
+            messages.append({"role": role, "source": "inline", "file_rel": None, "text": value})
+    placeholders = _extract_placeholders(messages, None)
+    eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+    return {
+        **common,
+        "slug": slug,
+        "prompt_format": "inline",
+        "prompt_status": "inline",
+        "prompt_file": None,
+        "prompt_source": None,
+        "dotprompt": {},
+        "dotprompt_error": None,
+        "dotprompt_model": None,
+        "input_schema": None,
+        "input_default": None,
+        "output_format": None,
+        "missing_files": [],
+        "messages": messages,
+        "placeholders": placeholders,
+        "input_vars": [p for p in placeholders if not p["is_env"]],
+        "model": dsl_model,
+        "eval_rel_path": eval_rel,
+        "eval_path": eval_path,
+        "eval_status": eval_status,
+        "eval_case_count": eval_case_count,
+    }
+
+
 def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Inspect all Dify LLM nodes in template.yml, their Dotprompt/prompt files, and eval datasets."""
+    """Inspect all Dify LLM and Agent nodes in template.yml, their Dotprompt/prompt files, and eval datasets."""
     wf_dir = require_workflow_dir(workflow_dir)
     template_path = find_template_file(wf_dir)
     with open(template_path, encoding="utf-8") as f:
@@ -276,11 +393,16 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
     nodes_raw = ((dsl.get("workflow") or {}).get("graph") or {}).get("nodes") or []
     results: List[Dict[str, Any]] = []
     llm_idx = 0
+    agent_idx = 0
 
     for node in nodes_raw:
         if not isinstance(node, dict):
             continue
         data = node.get("data") or {}
+        if data.get("type") == "agent":
+            agent_idx += 1
+            results.append(_inspect_agent_node(wf_dir, node, agent_idx))
+            continue
         if data.get("type") != "llm":
             continue
         llm_idx += 1
@@ -469,7 +591,7 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
 
 
 def match_llm_nodes(nodes: List[Dict[str, Any]], selectors: List[str]) -> List[Dict[str, Any]]:
-    """Resolve user selectors (slug, node ID, or case-insensitive title) to LLM node dicts."""
+    """Resolve user selectors (slug, node ID, or case-insensitive title) to LLM/Agent node dicts."""
     matched: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     for raw in selectors:
@@ -481,7 +603,7 @@ def match_llm_nodes(nodes: List[Dict[str, Any]], selectors: List[str]) -> List[D
         ]
         if not hits:
             available = ", ".join(f"{n['slug']} ({n['title']})" for n in nodes) or "(none)"
-            raise ValueError(f"No LLM node matches '{raw}'. Available: {available}")
+            raise ValueError(f"No LLM or Agent node matches '{raw}'. Available: {available}")
         for hit in hits:
             if hit["node_id"] not in seen_ids:
                 seen_ids.add(hit["node_id"])
@@ -495,12 +617,12 @@ def extract_llm_prompts(
     nodes: Optional[List[str]] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Extract inline or legacy LLM prompts in template.yml into `prompts/<slug>.prompt` Dotprompt files."""
+    """Extract inline or legacy LLM and Agent node prompts in template.yml into `prompts/<slug>.prompt` files."""
     wf_dir = require_workflow_dir(workflow_dir)
     template_path = find_template_file(wf_dir)
     all_llm = inspect_llm_nodes(wf_dir)
     if not all_llm:
-        raise ValueError(f"No LLM nodes found in {wf_dir}")
+        raise ValueError(f"No LLM or Agent nodes found in {wf_dir}")
 
     only_ids: Optional[set[str]] = None
     if nodes:
@@ -533,7 +655,7 @@ def extract_llm_prompts(
             yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
         print(f"[eval extract] Extracted {len(written_files)} Dotprompt file(s) across {extracted_nodes} node(s).")
     else:
-        print("[eval extract] All selected LLM prompts are already extracted as Dotprompt files.")
+        print("[eval extract] All selected LLM/Agent prompts are already extracted as Dotprompt files.")
 
     return {"extracted_nodes": extracted_nodes, "written_files": written_files, "dry_run": False}
 
@@ -590,7 +712,7 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
 
     if missing:
         raise ValueError(
-            f"Missing input(s) for LLM node '{node_info['title']}': {', '.join(missing)}"
+            f"Missing input(s) for {'Agent' if node_info.get('source_kind') == 'agent_node' else 'LLM'} node '{node_info['title']}': {', '.join(missing)}"
         )
 
     rendered: List[Dict[str, str]] = []

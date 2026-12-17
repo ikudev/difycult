@@ -1,8 +1,8 @@
 ---
 name: difycult-prompt
 description: >
-  Generate, author, extract, and maintain Dify LLM node prompts as Google
-  Dotprompt files (prompts/<slug>.prompt with YAML frontmatter model/config,
+  Generate, author, extract, and maintain Dify LLM node prompts and Agent node
+  instructions as Google Dotprompt files (prompts/<slug>.prompt with YAML frontmatter model/config,
   Picoschema or JSON Schema input/output contracts, dify.* selector bindings,
   and Handlebars role templates). Use when creating new LLM prompts from specs,
   extracting inline prompts via `difycult eval extract`, updating system/user
@@ -19,7 +19,7 @@ metadata:
 
 # Author & extract Dify LLM Dotprompts (`difycult eval`)
 
-LLM node prompts — and `model_config.pre_prompt` in Chatbot (`chat`), Agent (`agent-chat`), and Completion (`completion`) apps — follow Google's **Dotprompt** specification (`prompts/<slug>.prompt` or `prompts/pre_prompt.prompt`) parsed with `dotpromptz` and linked via `@file:...` in `template.yml`. Each `.prompt` file is the single source of truth for `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable bindings, and Handlebars messages.
+LLM node prompts, Agent node instructions (`type: agent`, `agent_parameters.instruction` + `query`), and `model_config.pre_prompt` in Chatbot (`chat`), Agent (`agent-chat`), and Completion (`completion`) apps all follow Google's **Dotprompt** specification (`prompts/<slug>.prompt` or `prompts/pre_prompt.prompt`) parsed with `dotpromptz` and linked via `@file:...` in `template.yml`. Each `.prompt` file is the single source of truth for `model`, `config`, `input.schema`, `output.format`/`output.schema`, `dify.*` variable bindings, and Handlebars messages.
 
 ## 1. Inspect or extract existing prompts (`difycult eval`)
 
@@ -30,7 +30,7 @@ difycult eval extract -C <dir>            # extract inline or legacy .md prompts
 difycult eval extract -C <dir> --node <id_or_slug>
 ```
 
-`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts to `prompts/<slug>.prompt` automatically. Run `difycult eval extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
+`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts (`prompts/l<N>_<title>.prompt`) and Agent node instructions (`prompts/a<N>_<title>.prompt`) automatically. Run `difycult eval extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
 
 ## 2. Generate a new `.prompt` file from scratch
 
@@ -44,6 +44,8 @@ When authoring a new LLM node in `template.yml` or `make_template.py` (or rewrit
    - Frontmatter: `model`, `config`, `input.schema` (Picoschema or JSON Schema), `output.format: json` + `output.schema` when downstream parses JSON, `dify.mode` (`chat` or `completion`), `dify.provider`, and `dify.inputs` (`alias: <node_id>.<var>`).
    - Body: `{{role "system"}}` + `{{role "user"}}` (plus optional few-shot `{{role "model"}}`), clean `{{alias}}` placeholders, `{{@env.NAME}}` env vars, and Handlebars conditionals (`{{#if ...}}`). Never leave raw `{{#...#}}` tokens in a `.prompt` body.
 4. Wire into `template.yml` (`prompt_template: "@file:prompts/<slug>.prompt"`) or `make_template.py` (`g.llm(..., prompt_file="<slug>")`).
+
+**Agent nodes** (`type: agent`, e.g. `langgenius/agent` `function_calling`): the `.prompt` file holds the instruction as `{{role "system"}}` and the query (usually `{{query}}` with `dify.inputs.query: sys.query`) as `{{role "user"}}`. Link both `agent_parameters.instruction.value` and `agent_parameters.query.value` to `"@file:prompts/<slug>.prompt"`. Tools, `maximum_iterations`, and the strategy stay in `template.yml`; describe *when and how* to use each tool in the instruction. See `references/dotprompt-spec.md` §5.
 
 ## 3. Validate & compile (`lint` -> `build`)
 

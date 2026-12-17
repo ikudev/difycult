@@ -52,7 +52,8 @@ src/difycult/
   llm/
     __init__.py
     dotprompt.py            Google Dotprompt (.prompt) parser, extractor & Dify compiler (`dotpromptz`)
-    prompts.py              LLM node inspection, `prompts/<slug>.prompt` extraction & rendering
+    prompts.py              LLM & Agent node inspection, `prompts/<slug>.prompt` extraction & rendering
+    agent_eval.py           Agent node evals: tool definitions, tool mocks / live MCP, `ToolCalls` evaluators
     generator.py            Native `pydantic-evals` YAML dataset generator (`eval generate`)
     runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `eval compare`
     analyzer.py             LLM eval failure clustering and triage (`eval analyze`)

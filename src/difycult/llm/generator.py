@@ -1,13 +1,15 @@
-"""Generate native pydantic-evals YAML datasets for Dify LLM nodes."""
+"""Generate native pydantic-evals YAML datasets for Dify LLM and Agent nodes."""
 from __future__ import annotations
 
 import os
 from typing import Any, Dict, List, Optional
 
 from pydantic_evals import Case, Dataset
+import yaml
 from pydantic_evals.evaluators import IsInstance, LLMJudge
 
-from difycult.core.config import require_workflow_dir
+from difycult.core.config import BlockDumper, require_workflow_dir
+from difycult.llm.agent_eval import CUSTOM_EVALUATOR_TYPES, ToolCalls, tools_fixture_rel_path
 from difycult.llm.prompts import inspect_llm_nodes, match_llm_nodes
 
 
@@ -50,6 +52,25 @@ def _sample_value(name: str, prop_schema: Any, defaults: Dict[str, Any], *, edge
     return "" if edge else f"Sample {name}"
 
 
+def _tools_fixture_skeleton(node_info: Dict[str, Any]) -> str:
+    """Starter ``llm_evals/tools_<slug>.yaml`` with a placeholder mock per Agent node tool."""
+    mocks: Dict[str, Any] = {}
+    for tool in node_info.get("tools") or []:
+        mocks[tool["name"]] = [{"result": f"TODO: recorded result of {tool['name']}"}]
+    header = (
+        f"# Tool mocks for Agent node '{node_info['title']}' (difycult eval run).\n"
+        "# mocks.<tool>: entries tried in order; the first whose `match` (subset of the call\n"
+        "# arguments) fits returns its `result` (string or JSON) or `error`. A case can override\n"
+        "# them with `_tool_mocks` in its inputs. For `eval run --live-tools`, list MCP servers:\n"
+        "# mcp_servers:\n"
+        "#   - url: http://127.0.0.1:8000/mcp\n"
+        "#     bearer_token_env: MCP_TOKEN   # optional; read from the environment / .env\n"
+    )
+    return header + yaml.dump(
+        {"mocks": mocks}, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120
+    )
+
+
 def generate_llm_evals(
     workflow_dir: Optional[str] = None,
     *,
@@ -57,11 +78,14 @@ def generate_llm_evals(
     force: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Generate ``llm_evals/eval_<slug>.yaml`` pydantic-evals datasets for LLM nodes."""
+    """Generate ``llm_evals/eval_<slug>.yaml`` pydantic-evals datasets for LLM and Agent nodes.
+
+    Agent nodes with tools also get an ``llm_evals/tools_<slug>.yaml`` mock skeleton.
+    """
     wf_dir = require_workflow_dir(workflow_dir)
     all_llm = inspect_llm_nodes(wf_dir)
     if not all_llm:
-        raise ValueError(f"No LLM nodes found in {wf_dir}")
+        raise ValueError(f"No LLM or Agent nodes found in {wf_dir}")
 
     selected = match_llm_nodes(all_llm, nodes) if nodes else all_llm
     evals_dir = os.path.join(wf_dir, "llm_evals")
@@ -85,6 +109,11 @@ def generate_llm_evals(
         if dry_run:
             would_write.append(rel_path)
             print(f"[eval generate] Would create {rel_path} (dry-run)")
+            if node_info.get("source_kind") == "agent_node" and node_info.get("tools"):
+                fixture_rel = tools_fixture_rel_path(node_info["slug"])
+                if force or not os.path.isfile(os.path.join(wf_dir, fixture_rel.replace("/", os.sep))):
+                    would_write.append(fixture_rel)
+                    print(f"[eval generate] Would create {fixture_rel} (dry-run)")
             continue
 
         input_schema = node_info.get("input_schema") or {}
@@ -105,12 +134,18 @@ def generate_llm_evals(
             edge_inputs.setdefault("query", "hi")
 
         meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
+        agent_tools = (node_info.get("tools") or []) if node_info.get("source_kind") == "agent_node" else []
+        happy_evaluators: list[Any] = []
+        if agent_tools:
+            # Starter expectation: the happy path uses the first tool; edit to the real sequence.
+            happy_evaluators.append(ToolCalls(calls=[agent_tools[0]["name"]]))
 
         cases = [
             Case(
                 name="N-01_happy_path",
                 inputs=happy_inputs,
                 metadata={**meta_base, "category": "normal"},
+                evaluators=happy_evaluators,
             ),
             Case(
                 name="E-01_edge_empty_input",
@@ -134,9 +169,21 @@ def generate_llm_evals(
             cases=cases,
             evaluators=evaluators,
         )
-        dataset.to_file(abs_path, fmt="yaml", schema_path=None)
+        dataset.to_file(abs_path, fmt="yaml", schema_path=None, custom_evaluator_types=CUSTOM_EVALUATOR_TYPES)
         created.append(rel_path)
         print(f"[eval generate] Created {rel_path}")
+
+        if agent_tools:
+            fixture_rel = tools_fixture_rel_path(node_info["slug"])
+            fixture_abs = os.path.join(wf_dir, fixture_rel.replace("/", os.sep))
+            if os.path.isfile(fixture_abs) and not force:
+                skipped.append(fixture_rel)
+                print(f"[eval generate] Skip {fixture_rel}: already exists (pass --force to overwrite)")
+            else:
+                with open(fixture_abs, "w", encoding="utf-8") as f:
+                    f.write(_tools_fixture_skeleton(node_info))
+                created.append(fixture_rel)
+                print(f"[eval generate] Created {fixture_rel}")
 
     return {
         "created": created,
