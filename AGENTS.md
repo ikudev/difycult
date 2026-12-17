@@ -85,6 +85,7 @@ src/difycult/
       difycult-eval-llm/
       difycult-eval-workflow/
       difycult-deploy/
+      difycult-local-env/
 skills/                     Top-level mirror of `src/difycult/skills/data/` for `npx skills` / npm
 tests/                      CLI & library unittest suite
 plugin.json                 Agent Plugin manifest

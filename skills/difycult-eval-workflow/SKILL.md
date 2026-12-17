@@ -10,7 +10,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.1.0"
+  version: "0.2.0"
   requires:
     bins:
       - difycult
@@ -60,7 +60,7 @@ difycult e2e validate -C <dir>
 
 ## 3. Run, analyze, and fix
 
-Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` and `DIFY_WORKFLOW_API_KEY` in `.env`). If `Workflow API` is not configured, ask the user for those keys or invoke `difycult-deploy` (`manual-studio-handoff.md`) to walk them through manual Studio **Run** tests.
+Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` and `DIFY_WORKFLOW_API_KEY` in `.env`). If `Workflow API` is not configured, you can either ask the user for those keys, invoke `difycult-local-env` to spin up a local Docker Dify sandbox (with local LLM/mock and automatic `.env` wiring), or invoke `difycult-deploy` (`manual-studio-handoff.md`) to walk them through manual Studio **Run** tests.
 
 Ask the user before running live E2E cases:
 
