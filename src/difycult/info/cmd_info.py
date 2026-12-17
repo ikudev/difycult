@@ -267,7 +267,9 @@ def collect_info(
 
     try:
         inspected_llm = inspect_llm_nodes(str(resolved_wf))
-        payload["llm_node_count"] = len(inspected_llm)
+        agent_count = sum(1 for n in inspected_llm if n.get("source_kind") == "agent_node")
+        payload["llm_node_count"] = len(inspected_llm) - agent_count
+        payload["agent_node_count"] = agent_count
         payload["llm_prompts"] = {
             "extracted": sum(1 for n in inspected_llm if n["prompt_status"] == "extracted"),
             "inline": sum(1 for n in inspected_llm if n["prompt_status"] in ("inline", "partial")),
@@ -279,6 +281,7 @@ def collect_info(
         }
     except Exception:
         payload["llm_node_count"] = 0
+        payload["agent_node_count"] = 0
         payload["llm_prompts"] = {"extracted": 0, "inline": 0, "missing_file": 0}
         payload["llm_evals"] = {"ready": 0, "missing": 0}
 
@@ -343,8 +346,9 @@ def _print_info_human(info: dict[str, Any]) -> None:
                 f"  Unit tests:       {ut.get('tested', 0)} tested, "
                 f"{ut.get('stub', 0)} stub, {ut.get('missing', 0)} missing"
             )
+            agent_note = f" + {info['agent_node_count']} Agent" if info.get("agent_node_count") else ""
             typer.echo(
-                f"  LLM nodes:        {info.get('llm_node_count', 0)} total "
+                f"  LLM nodes:        {info.get('llm_node_count', 0)}{agent_note} total "
                 f"(prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
                 f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing)"
             )

@@ -19,6 +19,9 @@ from difycult.core.package import (
     slugify_workflow_name,
 )
 from difycult.llm.dotprompt import (
+    agent_parameter,
+    agent_prompt_ref,
+    dify_agent_node_to_dotprompt,
     dify_llm_node_to_dotprompt,
     dify_model_config_to_dotprompt,
 )
@@ -79,9 +82,14 @@ def _existing_prompt_map(template_path: str) -> dict:
     mapping: dict = {}
     for n in ((doc.get("workflow") or {}).get("graph") or {}).get("nodes", []):
         data = n.get("data") or {}
+        nid = str(n.get("id", ""))
+        if data.get("type") == "agent":
+            agent_ref = agent_prompt_ref(data)
+            if agent_ref:
+                mapping[nid] = agent_ref
+            continue
         if data.get("type") != "llm":
             continue
-        nid = str(n.get("id", ""))
         pt = data.get("prompt_template")
         if isinstance(pt, str) and pt.startswith("@file:"):
             mapping[nid] = pt[len("@file:"):].strip()
@@ -127,6 +135,52 @@ def _inline_legacy_prompt_files(workflow_dir: str, pt: Any) -> bool:
     return changed
 
 
+def agent_prompt_slug(agent_idx: int, title: str, node_id: str) -> str:
+    """Default `prompts/<slug>.prompt` slug for the ``agent_idx``-th (1-based) Agent node."""
+    return f"a{agent_idx}_{_slugify(title, node_id)}"
+
+
+def _extract_agent_prompt(
+    workflow_dir: str,
+    node: dict,
+    agent_idx: int,
+    graph_nodes: list,
+    conversation_variables: Any,
+    existing_rel_path: Optional[str],
+) -> Optional[str]:
+    """Extract an Agent node's inline instruction (and string query) into a Dotprompt file.
+
+    Returns the written relative path, or ``None`` when the node is already linked
+    or has no string instruction to extract.
+    """
+    data = node.get("data") or {}
+    if agent_prompt_ref(data):
+        return None
+    instr = agent_parameter(data, "instruction")
+    if not instr or not isinstance(instr.get("value"), str):
+        return None
+
+    nid = str(node.get("id", ""))
+    title = str(data.get("title") or f"agent_{agent_idx}")
+    rel_path = existing_rel_path or f"prompts/{agent_prompt_slug(agent_idx, title, nid)}.prompt"
+    abs_path = os.path.join(workflow_dir, rel_path.replace("/", os.sep))
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    content = dify_agent_node_to_dotprompt(
+        node,
+        graph_nodes=graph_nodes,
+        conversation_variables=conversation_variables,
+    )
+    with open(abs_path, "w", encoding="utf-8") as pf:
+        pf.write(content)
+
+    ref = f"@file:{rel_path}"
+    instr["value"] = ref
+    query = agent_parameter(data, "query")
+    if query and isinstance(query.get("value"), str):
+        query["value"] = ref
+    return rel_path
+
+
 def extract_prompts_in_dsl(
     workflow_dir: str,
     dsl_copy: dict,
@@ -135,7 +189,7 @@ def extract_prompts_in_dsl(
     only_node_ids: Optional[set[str]] = None,
     migrate_legacy: bool = False,
 ) -> tuple[int, list[str]]:
-    """Extract LLM prompt definitions into Dotprompt files (`prompts/<slug>.prompt`)."""
+    """Extract LLM and Agent node prompts into Dotprompt files (`prompts/<slug>.prompt`)."""
     existing_map = existing_prompt_map or {}
     wf = dsl_copy.get("workflow")
     if not isinstance(wf, dict):
@@ -163,11 +217,29 @@ def extract_prompts_in_dsl(
 
     nodes = (wf.get("graph") or {}).get("nodes") or []
     llm_idx = 0
+    agent_idx = 0
     extracted_nodes = 0
     written_paths: list[str] = []
 
     for node in nodes:
         data = node.get("data") or {}
+        if data.get("type") == "agent":
+            agent_idx += 1
+            nid = str(node.get("id", ""))
+            if only_node_ids is not None and nid not in only_node_ids:
+                continue
+            rel_path = _extract_agent_prompt(
+                workflow_dir,
+                node,
+                agent_idx,
+                nodes,
+                wf.get("conversation_variables"),
+                existing_map.get(nid),
+            )
+            if rel_path:
+                written_paths.append(rel_path)
+                extracted_nodes += 1
+            continue
         if data.get("type") != "llm":
             continue
         llm_idx += 1
@@ -344,7 +416,16 @@ def _unpack_dsl_dict(
     if is_mc:
         print(f"[unpack] Unpacked {app_mode} app, {len(prompt_files)} prompt file(s) from {source_label} -> {workflow_dir}")
     else:
-        prompt_note = f", {len(prompt_files)} LLM prompt file(s)" if llm_count else ""
+        agent_refs = {
+            agent_prompt_ref(n.get("data") or {})
+            for n in ((dsl_copy.get("workflow") or {}).get("graph") or {}).get("nodes") or []
+            if isinstance(n, dict) and (n.get("data") or {}).get("type") == "agent"
+        }
+        agent_files = [p for p in prompt_files if p in agent_refs]
+        llm_files = [p for p in prompt_files if p not in agent_refs]
+        prompt_note = f", {len(llm_files)} LLM prompt file(s)" if llm_files else ""
+        if agent_files:
+            prompt_note += f", {len(agent_files)} Agent prompt file(s)"
         print(f"[unpack] Unpacked {idx} code node(s){prompt_note} from {source_label} -> {workflow_dir}")
     return workflow_dir
 
