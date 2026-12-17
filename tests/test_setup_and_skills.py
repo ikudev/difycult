@@ -27,6 +27,7 @@ EXPECTED_SKILLS = [
     "difycult-develop",
     "difycult-eval-llm",
     "difycult-eval-workflow",
+    "difycult-local-env",
     "difycult-prompt",
     "difycult-scaffold",
     "difycult-test",
