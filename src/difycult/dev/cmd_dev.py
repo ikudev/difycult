@@ -32,12 +32,16 @@ def register_dev_commands(app: typer.Typer) -> None:
         ] = True,
         out: Annotated[
             Optional[Path],
-            typer.Option("--out", help="Output YAML path (default: <dist-dir>/<name>.yml)."),
+            typer.Option("--out", help="Output path (default: <dist-dir>/<name>.yml or .ifpkg)."),
         ] = None,
+        output_format: Annotated[
+            str,
+            typer.Option("--format", help="Build artifact format: auto (default), yaml, or ifpkg."),
+        ] = "auto",
         workflow_dir: WorkflowDirOpt = None,
         dist_dir: DistDirOpt = None,
     ) -> None:
-        """Compile template.yml + nodes/*.py into dist/<name>.yml."""
+        """Compile template.yml + nodes/*.py + prompts/*.prompt + skills/* into dist/<name>.yml|.ifpkg."""
         wf_dir, d_dir = resolve_dirs(ctx, workflow_dir, dist_dir)
         run_guarded(
             lambda: (
@@ -46,6 +50,7 @@ def register_dev_commands(app: typer.Typer) -> None:
                     out_path=str(out) if out else None,
                     workflow_dir=wf_dir,
                     dist_dir=d_dir,
+                    output_format=output_format,
                 ),
                 0,
             )[1]

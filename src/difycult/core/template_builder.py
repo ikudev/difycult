@@ -179,6 +179,113 @@ def build_model_config_dsl(
     }
 
 
+def build_agent_package(
+    name: str,
+    *,
+    system_prompt: str = "",
+    prompt_file: Optional[str] = None,
+    model: Optional[dict] = None,
+    skills: Optional[list] = None,
+    workspace_skills: Optional[list] = None,
+    tools: Optional[list] = None,
+    description: str = "",
+    role: str = "",
+    icon: str = "🤖",
+) -> dict:
+    """Build a portable Dify Agent V2 ``agent_packages[ref]`` entry."""
+    effective_model = dict(model) if isinstance(model, dict) else {
+        "plugin_id": "langgenius/openai",
+        "model_provider": "langgenius/openai/openai",
+        "model": "gpt-4o-mini",
+        "model_settings": {"temperature": 0.3},
+    }
+    effective_prompt = _normalize_prompt_file_ref(prompt_file) if prompt_file else system_prompt
+    config_skills: list[dict] = []
+    for sk in skills or []:
+        if isinstance(sk, dict):
+            config_skills.append(dict(sk))
+        elif isinstance(sk, str):
+            raw = sk.strip()
+            sname = os.path.basename(raw.rstrip("/")) if "/" in raw else raw
+            ref_path = raw if raw.startswith("@dir:") else (f"@dir:{raw}" if "/" in raw else f"@dir:skills/{raw}")
+            config_skills.append(
+                {
+                    "name": sname,
+                    "description": "",
+                    "file_kind": "tool_file",
+                    "file_id": ref_path,
+                    "is_missing": False,
+                    "mime_type": "application/zip",
+                }
+            )
+    return {
+        "schema_version": 1,
+        "metadata": {
+            "name": name,
+            "description": description,
+            "role": role,
+            "icon_type": "emoji",
+            "icon": icon,
+            "icon_background": "#FFEAD5",
+        },
+        "soul": {
+            "schema_version": 1,
+            "prompt": {"system_prompt": effective_prompt},
+            "tools": {"dify_tools": list(tools or [])},
+            "config_skills": config_skills,
+            "config_files": [],
+            "model": effective_model,
+        },
+        "workspace_skills": list(workspace_skills or []),
+    }
+
+
+def build_roster_agent_dsl(
+    app_name: str,
+    *,
+    package_ref: str = "agent_1",
+    prompt_file: Optional[str] = "agent",
+    system_prompt: str = "",
+    model: Optional[dict] = None,
+    skills: Optional[list] = None,
+    workspace_skills: Optional[list] = None,
+    tools: Optional[list] = None,
+    dsl_version: str = "0.7.0",
+    description: str = "",
+    role: str = "",
+    icon: str = "🤖",
+) -> dict:
+    """Build a standalone Dify Roster Agent DSL dict (``app.mode: agent``)."""
+    pkg = build_agent_package(
+        app_name,
+        system_prompt=system_prompt,
+        prompt_file=prompt_file,
+        model=model,
+        skills=skills,
+        workspace_skills=workspace_skills,
+        tools=tools,
+        description=description,
+        role=role,
+        icon=icon,
+    )
+    return {
+        "version": dsl_version,
+        "kind": "app",
+        "app": {
+            "mode": "agent",
+            "name": app_name,
+            "description": description,
+            "icon": icon,
+            "icon_background": "#FFEAD5",
+            "icon_type": "emoji",
+            "use_icon_as_answer_icon": False,
+        },
+        "agent": {"package_ref": package_ref},
+        "agent_packages": {package_ref: pkg},
+        "dependencies": [],
+    }
+
+
 # --------------------------------------------------------------------------- references
 
 def ref(node_id: str, var: str) -> str:
@@ -531,6 +638,44 @@ class Graph:
             "version": str(version),
         }
         return self.add(num, data, x, y, height=90, parent_id=parent_id)
+
+    def agent_v2(
+        self,
+        num,
+        title: str,
+        package_ref: str,
+        *,
+        workflow_prompt: str = "",
+        prompt_file: Optional[str] = None,
+        binding_type: str = "inline_agent",
+        mode: str = "tell_agent_what_to_do",
+        declared_outputs: Optional[list] = None,
+        x: float = 0,
+        y: float = 0,
+        parent_id: Optional[str] = None,
+    ) -> str:
+        """Dify Agent V2 node (``type: agent``, ``version: '2'``, ``agent_node_kind: dify_agent``)."""
+        effective_prompt = _normalize_prompt_file_ref(prompt_file) if prompt_file else workflow_prompt
+        data = {
+            "desc": "",
+            "selected": False,
+            "title": title,
+            "type": "agent",
+            "version": "2",
+            "agent_node_kind": "dify_agent",
+            "agent_binding": {
+                "binding_type": binding_type,
+                "package_ref": package_ref,
+            },
+            "agent_job": {
+                "schema_version": 1,
+                "mode": mode,
+                "workflow_prompt": effective_prompt,
+                "continue_agent_session": True,
+                "declared_outputs": list(declared_outputs or []),
+            },
+        }
+        return self.add(num, data, x, y, height=120, parent_id=parent_id)
 
 
 # --------------------------------------------------------------------------- layout

@@ -22,7 +22,8 @@ src/difycult/
     config.py               Workflow-dir path resolution, .env loader, BlockDumper
     dify_api.py             Dify Console API client (export / import)
     e2e_runner.py           Built-in E2E Workflow API runner
-    package.py              Dify DSL (.yml/.yaml) and App Package (.ifpkg) loader
+    package.py              Dify DSL (.yml/.yaml) and App/Roster Agent Package (.ifpkg) loader & builder
+    skill_package.py        Dify Agent Skill (`SKILL.md` + `.zip`) parser, validator, packer, & unpacker
     template_builder.py     Python DSL builder (`Graph`, factories, layout helpers)
   setup/
     __init__.py
@@ -58,6 +59,15 @@ src/difycult/
     runner.py               `pydantic-evals` runner, `ValidJsonSchemaEvaluator`, and `eval compare`
     analyzer.py             LLM eval failure clustering and triage (`eval analyze`)
     cmd_llm.py              `difycult eval` (`status`, `extract`, `generate`, `run`, `analyze`, `compare`)
+  agent_skills/
+    __init__.py
+    manager.py              Dify Agent Skill discovery, scaffolding (`skill create`), validation & packing
+    evaluators.py           `SkillActivated` evaluator for progressive-disclosure activation & ref reads
+    runtime.py              Progressive-disclosure skill catalog & `activate_skill` / `read_skill_file` tools
+    generator.py            Skill eval dataset generator (`skill eval generate`)
+    runner.py               Skill eval runner (`skill eval run`, `--without-skill`) & `compare`
+    analyzer.py             Skill failure clustering (`skill eval analyze`)
+    cmd_skill.py            `difycult skill` (`status`, `list`, `create`, `validate`, `pack`, `eval`)
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`
@@ -83,6 +93,7 @@ src/difycult/
       difycult-develop/
       difycult-test/
       difycult-prompt/
+      difycult-skill/
       difycult-eval-llm/
       difycult-eval-workflow/
       difycult-deploy/

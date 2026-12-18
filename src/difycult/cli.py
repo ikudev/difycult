@@ -6,6 +6,7 @@ import typer
 from difycult import __version__
 from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt
 from difycult._skills_check import check_skills_version
+from difycult.agent_skills.cmd_skill import skill_app
 from difycult.deploy.cmd_deploy import register_deploy_command
 from difycult.dev.cmd_dev import register_dev_commands
 from difycult.eval.cmd_eval import e2e_app
@@ -78,6 +79,7 @@ register_scaffold_commands(app)
 register_dev_commands(app)
 app.add_typer(test_app, name="test")
 app.add_typer(eval_app, name="eval")
+app.add_typer(skill_app, name="skill")
 app.add_typer(e2e_app, name="e2e")
 app.add_typer(sync_app, name="sync")
 register_deploy_command(app)

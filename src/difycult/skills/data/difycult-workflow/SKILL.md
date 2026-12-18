@@ -27,9 +27,10 @@ Work through the stages in order. At the start of each stage, and again after co
 | 4. Develop | `difycult-develop` | `difycult lint --strict` and `difycult build` succeed |
 | 5. Unit test Code nodes | `difycult-test` | `difycult test evaluate --strict` and `difycult check --strict` pass with `PASS` |
 | 6. Author & extract Dotprompts | `difycult-prompt` | Prompts extracted/generated (`prompts/<slug>.prompt`) and `difycult lint --strict` passes |
-| 7. Eval individual LLM nodes | `difycult-eval-llm` | `difycult eval run --dry-run` passes and `difycult eval run` meets node evals |
-| 8. Evaluate workflow E2E | `difycult-eval-workflow` | `difycult e2e validate` passes and user-approved `difycult e2e run` meets assertions |
-| 9. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
+| 7. Author & test Agent Skills | `difycult-skill` | Skills extracted/authored (`skills/**/SKILL.md`), `difycult skill validate --strict`, and `difycult skill eval run` pass |
+| 8. Eval individual LLM/Agent nodes | `difycult-eval-llm` | `difycult eval run --dry-run` passes and `difycult eval run` meets node evals |
+| 9. Evaluate workflow E2E | `difycult-eval-workflow` | `difycult e2e validate` passes and user-approved `difycult e2e run` meets assertions |
+| 10. Deploy & verify | `difycult-deploy` | User explicitly approved upload/import, Studio app is Published, and post-deploy E2E passes |
 
 Resuming an existing session? Read `.difycult-spec.md` if present, then run `difycult info`.
 

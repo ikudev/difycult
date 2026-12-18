@@ -17,7 +17,7 @@ While Dify's Web UI makes visual workflow authoring intuitive, maintaining workf
 
 | Feature                                 | Description                                                                                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Bundled `difycult-*` skills** | Nine lifecycle skills (`workflow`, `scaffold`, `develop`, `test`, `prompt`, `eval-llm`, `eval-workflow`, `deploy`, `local-env`) bundled in the CLI wheel and installable via `difycult setup` or `npx skills`. |
+| **Bundled `difycult-*` skills** | Ten lifecycle skills (`workflow`, `scaffold`, `develop`, `test`, `prompt`, `skill`, `eval-llm`, `eval-workflow`, `deploy`, `local-env`) bundled in the CLI wheel and installable via `difycult setup` or `npx skills`. |
 | **Code & DSL separation**         | Extract Code node implementations into standalone `.py` files referenced via `@file:` in `template.yml`.                                                           |
 | **Static AST & lint checks**      | `lint` and `build` verify YAML `variables`/`outputs`, node/edge references, env vars, and `def main(...)` signatures/return keys.                              |
 | **Local unit testing**            | Test each Code node as a pure Python function (`def main(...) -> dict`) with zero runtime dependency on `difycult`.                                                  |
@@ -90,6 +90,7 @@ uv run difycult --help
 | `difycult-develop`       | Author sandbox-safe Code nodes (`nodes/*.py`), `template.yml`, and `make_template.py` |
 | `difycult-test`          | Generate (`test generate`), run (`test run`), evaluate quality/sandbox (`test evaluate`), and fix Code node unit tests |
 | `difycult-prompt`        | Generate, author, extract (`eval extract`), and refine Google Dotprompt files (`prompts/<slug>.prompt`) for LLM and Agent nodes |
+| `difycult-skill`         | Author, validate (`skill validate`), pack (`skill pack`), and run progressive-disclosure evals (`skill eval`) for Dify Agent Skills (`SKILL.md`) |
 | `difycult-eval-llm`      | Generate per-LLM/Agent-node `pydantic-evals` datasets (`eval generate`), run (`eval run`, with tool mocks for Agent nodes), analyze & fix failures, and compare runs |
 | `difycult-eval-workflow` | Design `e2e/test_spec.md`, generate workflow cases/fixtures (`e2e generate`), validate, run, analyze & fix failures, and write `report.md` |
 | `difycult-deploy`        | Run preflight (`deploy --dry-run`), upload via Console API or cooperate manually in Studio (Import DSL + Publish), and verify |
@@ -118,6 +119,13 @@ my-dify-workflow/
 ├── prompts/                               # Extracted LLM/Agent node Dotprompts (@file:prompts/<slug>.prompt)
 │   ├── l1_summarize.prompt
 │   └── a1_support_agent.prompt            # Agent node instruction + query
+├── skills/                                # Extracted or authored Dify Agent Skills (@dir:skills/...)
+│   └── sample-skill/
+│       ├── SKILL.md
+│       └── references/
+├── skill_evals/                           # Progressive-disclosure behavioral eval suites for Agent Skills
+│   ├── eval_sample_skill.yaml
+│   └── output/
 ├── llm_evals/                             # Per-LLM/Agent-node pydantic-evals YAML suites & output/
 │   ├── eval_l1_summarize.yaml
 │   ├── eval_a1_support_agent.yaml
@@ -150,8 +158,8 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`setup`**           | Setup       | `difycult setup [--workspace] [--agent <name>] [--skills-only \| --cli-only] [--dev]`          | Install CLI and bundled `difycult-*` skills to coding agents.                                              |
 | **`update`**          | Setup       | `difycult update [--workspace] [-y]`                                                          | Reinstall/update `difycult-*` skills and upgrade CLI.                                                      |
 | **`info`**            | Diagnostics | `difycult info [--json]`                                                                      | Show project metadata, authoring mode, API readiness, installed skills, and CLI version.                     |
-| **`create`**          | Scaffold    | `difycult create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|completion] [--from <file>]` | Initialize a blank Workflow, Chatflow, Chatbot, Agent, or Completion app, or scaffold from DSL/ifpkg. |
-| **`scaffold create`** | Scaffold    | `difycult scaffold create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|completion]` | Alias for `difycult create`.                                                                               |
+| **`create`**          | Scaffold    | `difycult create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|agent-v2\|completion] [--from <file>]` | Initialize a blank Workflow, Chatflow, Chatbot, Agent, Roster Agent (V2), or Completion app, or scaffold from DSL/ifpkg. |
+| **`scaffold create`** | Scaffold    | `difycult scaffold create [<dir>] [--mode workflow\|chatflow\|chatbot\|agent\|agent-v2\|completion]` | Alias for `difycult create`.                                                                               |
 | **`scaffold import`** | Scaffold    | `difycult scaffold import <file> [<dir>] [--include-tools]`                                   | Import an exported Dify DSL or `.ifpkg` archive into a workflow directory.                                 |
 | **`scaffold unpack`** | Scaffold    | `difycult scaffold unpack [--file <path>] [--include-tools]`                                  | Extract Code nodes from `.yml`/`.yaml`/`.ifpkg` into `template.yml`, `nodes/*.py`, and test stubs. |
 | **`test status`**     | Test        | `difycult test status [--json]`                                                               | Inspect Code nodes in `template.yml` and report unit test status (`tested`/`stub`/`missing`).        |
@@ -164,8 +172,16 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`eval run`**                | Eval (LLM)  | `difycult eval run [--node <name>] [--model <m>] [--judge-model <m>] [--dry-run] [--live-tools]`     | Run `pydantic-evals` for individual LLM/Agent nodes (Agent tools mocked unless `--live-tools`).      |
 | **`eval analyze`**            | Eval (LLM)  | `difycult eval analyze [<report_or_run_dir>] [--json]`                                               | Analyze an LLM eval run report and cluster failures for prompt fixing.                               |
 | **`eval compare`**            | Eval (LLM)  | `difycult eval compare <baseline.json> <candidate.json> [--json]`                                    | Compare two LLM eval `report.json` files for regressions and fixes.                                  |
-| **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, and `prompts/*.prompt` refs, signatures, & secrets.   |
-| **`build`**                   | Develop     | `difycult build [--inject-env \| --no-inject-env] [--out <path>]`                                    | Validate AST signatures/Dotprompts and inline them into a compiled DSL `.yml`.                       |
+| **`skill status`**            | Skill       | `difycult skill status [--json]` (alias: `skill list`)                                               | List Dify Agent Skills, validation status, and eval readiness.                                       |
+| **`skill create`**            | Skill       | `difycult skill create <name> [--agent <a>] [--description <d>] [--with-references\|--with-scripts]` | Scaffold a Dify-compliant Agent Skill (`SKILL.md`) and wire it into `template.yml`.                  |
+| **`skill validate`**          | Skill       | `difycult skill validate [--path <dir>] [--strict] [--json]`                                         | Check Dify `SkillPackageService` compliance, references, scripts, and sibling overlap.               |
+| **`skill pack`**              | Skill       | `difycult skill pack [<name>] [--path <dir>] [--out <path.zip>]`                                     | Pack a skill directory into a Dify-normalized `.zip` archive.                                        |
+| **`skill eval generate`**     | Eval (Skill)| `difycult skill eval generate [--skill <s>] [--agent <a>] [--force]`                                 | Generate trigger, negative-trigger, execution/ref, and disambiguation skill eval suites.             |
+| **`skill eval run`**          | Eval (Skill)| `difycult skill eval run [--skill <s>] [--without-skill] [--dry-run] [--model <m>]`                  | Run progressive-disclosure behavioral evals for Agent Skills (with `--without-skill` A/B baseline). |
+| **`skill eval analyze`**      | Eval (Skill)| `difycult skill eval analyze [<report_or_run_dir>] [--json]`                                         | Cluster skill eval failures (under/over-trigger, routing, unread refs, procedure).                   |
+| **`skill eval compare`**      | Eval (Skill)| `difycult skill eval compare <baseline.json> <candidate.json> [--json]`                              | Compare two skill eval `report.json` files (pass rate, trigger Precision & Recall deltas).           |
+| **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, `prompts/*.prompt`, and `skills/*` refs & schemas.    |
+| **`build`**                   | Develop     | `difycult build [--format auto\|yaml\|ifpkg] [--inject-env \| --no-inject-env] [--out <path>]`       | Compile template, Code nodes, Dotprompts, and Agent skills into `dist/<name>.yml` or `.ifpkg`.      |
 | **`check`**                   | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                           | Run **`test` -> `lint` -> `build`** in sequence.                                                     |
 | **`e2e generate`**            | E2E (WF)    | `difycult e2e generate [--out <path>] [--merge] [--force] [--dry-run]`                              | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.           |
 | **`e2e validate`**            | E2E (WF)    | `difycult e2e validate [--testcases <path>] [--case <id>]`                                          | Validate `e2e/testcases.json` and local input files offline without calling Dify.                    |

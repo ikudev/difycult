@@ -7,11 +7,13 @@ import yaml
 from difycult.core.config import (
     BlockDumper,
     MODEL_CONFIG_APP_MODES,
+    ROSTER_AGENT_APP_MODES,
     get_workflow_dir,
     get_workflow_name,
     normalize_app_mode,
     resolve_dist_dir,
 )
+from difycult.core.template_builder import build_roster_agent_dsl
 from difycult.scaffold.unpack import (
     DEFAULT_GITIGNORE,
     NODES_INIT_CODE,
@@ -100,6 +102,35 @@ dify.app_mode: agent-chat
 ---
 {{role "system"}}
 You are a capable AI agent. Use the configured tools carefully when needed and cite facts accurately.
+"""
+
+STARTER_ROSTER_AGENT_PROMPT = """---
+model: openai/gpt-4o-mini
+config:
+  temperature: 0.3
+dify.node_type: roster_agent
+dify.package_ref: agent_1
+dify.mode: chat
+dify.provider: langgenius/openai/openai
+dify.plugin_id: langgenius/openai
+---
+{{role "system"}}
+You are a capable AI agent. Review available skills and activate the matching skill before following its procedure.
+"""
+
+STARTER_AGENT_SKILL_MD = """---
+name: sample-skill
+display_name: Sample Skill
+description: >
+  Example starter skill demonstrating Dify Agent Skill conventions. Use when the
+  user asks for a structured example or starter checklist.
+---
+
+# Sample Skill
+
+## Procedure
+1. Acknowledge the user's request and clarify any missing constraints.
+2. Produce a concise, structured response grounded only in provided facts.
 """
 
 STARTER_COMPLETION_PROMPT = """---
@@ -545,6 +576,29 @@ def build_blank_completion_dsl(workflow_name: str, dsl_version: str = DEFAULT_DS
     }
 
 
+def build_blank_roster_agent_dsl(workflow_name: str, dsl_version: str = "0.7.0") -> dict:
+    """Return a minimal valid Dify Roster Agent DSL (`mode: agent`) with a starter skill."""
+    return build_roster_agent_dsl(
+        workflow_name,
+        package_ref="agent_1",
+        prompt_file="agent",
+        skills=[
+            {
+                "name": "sample-skill",
+                "description": (
+                    "Example starter skill demonstrating Dify Agent Skill conventions. "
+                    "Use when the user asks for a structured example or starter checklist."
+                ),
+                "file_kind": "tool_file",
+                "file_id": "@dir:skills/sample-skill",
+                "is_missing": False,
+                "mime_type": "application/zip",
+            }
+        ],
+        dsl_version=dsl_version,
+    )
+
+
 def create_workflow(
     target_dir: Optional[str] = None,
     *,
@@ -568,6 +622,7 @@ def create_workflow(
     app_mode = normalize_app_mode(mode)
     is_chatflow = app_mode == "advanced-chat"
     is_model_config = app_mode in MODEL_CONFIG_APP_MODES
+    is_roster_agent = app_mode in ROSTER_AGENT_APP_MODES
 
     wf_name = get_workflow_name(workflow_dir)
     resolved_dist = resolve_dist_dir(dist_dir, workflow_dir=workflow_dir)
@@ -593,7 +648,20 @@ def create_workflow(
     template_path = os.path.join(workflow_dir, "template.yml")
     legacy_path = os.path.join(workflow_dir, "workflow.t.yml")
 
-    if is_model_config:
+    if is_roster_agent:
+        prompts_dir = os.path.join(workflow_dir, "prompts")
+        starter_skill_dir = os.path.join(workflow_dir, "skills", "sample-skill")
+        os.makedirs(prompts_dir, exist_ok=True)
+        os.makedirs(starter_skill_dir, exist_ok=True)
+        if not os.path.isfile(template_path) and not os.path.isfile(legacy_path):
+            effective_ver = "0.7.0" if dsl_version == DEFAULT_DSL_VERSION else dsl_version
+            dsl = build_blank_roster_agent_dsl(wf_name, dsl_version=effective_ver)
+            with open(template_path, "w", encoding="utf-8") as f:
+                yaml.dump(dsl, f, Dumper=BlockDumper, allow_unicode=True, sort_keys=False, width=120)
+            _write_if_missing(os.path.join(prompts_dir, "agent.prompt"), STARTER_ROSTER_AGENT_PROMPT)
+            _write_if_missing(os.path.join(starter_skill_dir, "SKILL.md"), STARTER_AGENT_SKILL_MD)
+        kind_label = "roster agent (agent)"
+    elif is_model_config:
         prompts_dir = os.path.join(workflow_dir, "prompts")
         os.makedirs(prompts_dir, exist_ok=True)
         if not os.path.isfile(template_path) and not os.path.isfile(legacy_path):

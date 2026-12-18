@@ -10,20 +10,29 @@ import yaml
 from difycult.core.config import (
     BlockDumper,
     extract_user_input_form_vars,
+    is_dify_agent_v2_node,
     is_model_config_dsl,
+    is_roster_agent_dsl,
     require_workflow_dir,
 )
-from difycult.llm.agent_eval import agent_max_iterations, agent_tool_definitions
+from difycult.llm.agent_eval import (
+    agent_max_iterations,
+    agent_tool_definitions,
+    agent_v2_tool_definitions,
+)
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
     agent_model_to_dify_model,
     agent_parameter,
     agent_prompt_ref,
+    agent_v2_job_prompt_ref,
+    agent_v2_model_to_dify_model,
     dotprompt_model_to_dify,
     extract_template_vars_and_env,
     parse_dotprompt_source,
     render_dotprompt_messages,
+    roster_agent_prompt_ref,
 )
 from difycult.scaffold.unpack import _existing_prompt_map, _slugify, agent_prompt_slug, extract_prompts_in_dsl
 from difycult.test.runner import find_template_file
@@ -262,12 +271,307 @@ def _inspect_agent_node(wf_dir: str, node: Dict[str, Any], agent_idx: int) -> Di
     }
 
 
+def _agent_package_skills_meta(wf_dir: str, agent_package: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not isinstance(agent_package, dict):
+        return []
+    soul = agent_package.get("soul") if isinstance(agent_package.get("soul"), dict) else {}
+    out: List[Dict[str, Any]] = []
+    for scope, entries, key in (
+        ("agent_config", soul.get("config_skills") or [], "file_id"),
+        ("workspace", agent_package.get("workspace_skills") or [], "source"),
+    ):
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("name"):
+                continue
+            ref = entry.get(key)
+            rel_dir = ref[len("@dir:"):].strip() if isinstance(ref, str) and ref.startswith("@dir:") else None
+            abs_dir = os.path.join(wf_dir, rel_dir.replace("/", os.sep)) if rel_dir else None
+            out.append(
+                {
+                    "name": str(entry["name"]),
+                    "scope": scope,
+                    "skill_rel_path": rel_dir,
+                    "skill_dir": abs_dir,
+                }
+            )
+    return out
+
+
+def _inspect_roster_agent_dsl(wf_dir: str, dsl: Dict[str, Any]) -> List[Dict[str, Any]]:
+    agent_meta = dsl.get("agent") if isinstance(dsl.get("agent"), dict) else {}
+    pkg_ref = str(agent_meta.get("package_ref") or "agent_1")
+    pkg = (dsl.get("agent_packages") or {}).get(pkg_ref)
+    if not isinstance(pkg, dict):
+        return []
+    app_block = dsl.get("app") or {}
+    title = str(app_block.get("name") or (pkg.get("metadata") or {}).get("name") or "Roster Agent").strip()
+    soul = pkg.get("soul") if isinstance(pkg.get("soul"), dict) else {}
+    dsl_model = agent_v2_model_to_dify_model(soul.get("model"))
+    rel = roster_agent_prompt_ref(pkg)
+    tools = agent_v2_tool_definitions(pkg)
+    skills = _agent_package_skills_meta(wf_dir, pkg)
+
+    if rel:
+        slug = os.path.splitext(os.path.basename(rel))[0] or "agent"
+        abs_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+        dp_info: Dict[str, Any] = {}
+        dp_error: Optional[str] = None
+        prompt_source = ""
+        missing_files: List[str] = []
+        if not os.path.isfile(abs_path):
+            prompt_status = "missing_file"
+            missing_files.append(rel)
+        else:
+            with open(abs_path, encoding="utf-8") as pf:
+                prompt_source = pf.read()
+            try:
+                dp_info = parse_dotprompt_source(prompt_source, source_name=rel)
+                prompt_status = "extracted"
+            except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                prompt_status = "invalid"
+                dp_error = str(exc)
+
+        eff_model = dict(dsl_model)
+        if dp_info:
+            eff_model = dotprompt_model_to_dify(
+                dp_info.get("model"),
+                eff_model,
+                dify_provider=dp_info.get("dify_provider"),
+                dify_mode=dp_info.get("dify_mode"),
+                dp_config=dp_info.get("config"),
+            )
+        input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+        eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+        return [
+            {
+                "node_id": pkg_ref,
+                "source_kind": "roster_agent",
+                "package_ref": pkg_ref,
+                "app_mode": "agent",
+                "title": title,
+                "slug": slug,
+                "tools": tools,
+                "skills": skills,
+                "max_iterations": None,
+                "prompt_format": "dotprompt",
+                "prompt_status": prompt_status,
+                "prompt_file": rel,
+                "prompt_source": prompt_source,
+                "dotprompt": dp_info,
+                "dotprompt_error": dp_error,
+                "dotprompt_model": dp_info.get("model"),
+                "input_schema": dp_info.get("input_schema"),
+                "input_default": dp_info.get("input_default"),
+                "output_format": dp_info.get("output_format"),
+                "missing_files": missing_files,
+                "messages": [
+                    {
+                        "role": "dotprompt",
+                        "source": f"@file:{rel}",
+                        "file_rel": rel,
+                        "text": (dp_info.get("parsed").template if dp_info.get("parsed") else prompt_source),
+                    }
+                ],
+                "placeholders": input_vars,
+                "input_vars": input_vars,
+                "model": eff_model,
+                "structured_output_enabled": False,
+                "structured_output_schema": None,
+                "eval_rel_path": eval_rel,
+                "eval_path": eval_path,
+                "eval_status": eval_status,
+                "eval_case_count": eval_case_count,
+            }
+        ]
+
+    sys_text = str(((soul.get("prompt") or {}).get("system_prompt")) or "")
+    slug = "agent"
+    eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+    return [
+        {
+            "node_id": pkg_ref,
+            "source_kind": "roster_agent",
+            "package_ref": pkg_ref,
+            "app_mode": "agent",
+            "title": title,
+            "slug": slug,
+            "tools": tools,
+            "skills": skills,
+            "max_iterations": None,
+            "prompt_format": "inline",
+            "prompt_status": "inline",
+            "prompt_file": None,
+            "prompt_source": None,
+            "dotprompt": {},
+            "dotprompt_error": None,
+            "dotprompt_model": None,
+            "input_schema": None,
+            "input_default": None,
+            "output_format": None,
+            "missing_files": [],
+            "messages": [{"role": "system", "source": "inline", "file_rel": None, "text": sys_text}],
+            "placeholders": [],
+            "input_vars": [],
+            "model": dsl_model,
+            "structured_output_enabled": False,
+            "structured_output_schema": None,
+            "eval_rel_path": eval_rel,
+            "eval_path": eval_path,
+            "eval_status": eval_status,
+            "eval_case_count": eval_case_count,
+        }
+    ]
+
+
+def _inspect_agent_v2_node(
+    wf_dir: str,
+    node: Dict[str, Any],
+    agent_idx: int,
+    agent_packages: Dict[str, Any],
+) -> Dict[str, Any]:
+    data = node.get("data") or {}
+    nid = str(node.get("id", ""))
+    title = str(data.get("title") or f"agent_{agent_idx}")
+    binding = data.get("agent_binding") if isinstance(data.get("agent_binding"), dict) else {}
+    pkg_ref = binding.get("package_ref") if isinstance(binding.get("package_ref"), str) else None
+    pkg = agent_packages.get(pkg_ref) if (pkg_ref and isinstance(agent_packages.get(pkg_ref), dict)) else None
+    soul = (pkg.get("soul") if isinstance(pkg.get("soul"), dict) else {}) if pkg else {}
+    dsl_model = agent_v2_model_to_dify_model(soul.get("model"))
+    tools = agent_v2_tool_definitions(pkg)
+    skills = _agent_package_skills_meta(wf_dir, pkg)
+
+    sys_ref = roster_agent_prompt_ref(pkg) if pkg else None
+    job_ref = agent_v2_job_prompt_ref(data)
+    rel = job_ref or sys_ref
+    job = data.get("agent_job") if isinstance(data.get("agent_job"), dict) else {}
+    wf_prompt = job.get("workflow_prompt") if isinstance(job.get("workflow_prompt"), str) else None
+
+    common: Dict[str, Any] = {
+        "node_id": nid,
+        "source_kind": "agent_v2_node",
+        "package_ref": pkg_ref,
+        "title": title,
+        "tools": tools,
+        "skills": skills,
+        "max_iterations": None,
+        "structured_output_enabled": False,
+        "structured_output_schema": None,
+    }
+
+    if rel:
+        slug = os.path.splitext(os.path.basename(rel))[0] or agent_prompt_slug(agent_idx, title, nid)
+        abs_path = os.path.join(wf_dir, rel.replace("/", os.sep))
+        dp_info: Dict[str, Any] = {}
+        dp_error: Optional[str] = None
+        prompt_source = ""
+        missing_files: List[str] = []
+        if not os.path.isfile(abs_path):
+            prompt_status = "missing_file"
+            missing_files.append(rel)
+        else:
+            with open(abs_path, encoding="utf-8") as pf:
+                prompt_source = pf.read()
+            try:
+                dp_info = parse_dotprompt_source(prompt_source, source_name=rel)
+                prompt_status = "extracted"
+            except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                prompt_status = "invalid"
+                dp_error = str(exc)
+
+        eff_model = dict(dsl_model)
+        if dp_info:
+            eff_model = dotprompt_model_to_dify(
+                dp_info.get("model"),
+                eff_model,
+                dify_provider=dp_info.get("dify_provider"),
+                dify_mode=dp_info.get("dify_mode"),
+                dp_config=dp_info.get("config"),
+            )
+        input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+        inline_query = None
+        parsed = dp_info.get("parsed") if dp_info else None
+        if parsed is not None and wf_prompt and not wf_prompt.startswith("@file:") and not _USER_ROLE_TAG.search(parsed.template):
+            q_phs = _extract_placeholders([{"text": wf_prompt}], None)
+            inline_query = {"text": wf_prompt, "placeholders": q_phs}
+            known = {v["alias"] for v in input_vars}
+            input_vars = input_vars + [p for p in q_phs if not p["is_env"] and p["alias"] not in known]
+
+        eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+        return {
+            **common,
+            "inline_query": inline_query,
+            "slug": slug,
+            "prompt_format": "dotprompt",
+            "prompt_status": prompt_status,
+            "prompt_file": rel,
+            "prompt_source": prompt_source,
+            "dotprompt": dp_info,
+            "dotprompt_error": dp_error,
+            "dotprompt_model": dp_info.get("model"),
+            "input_schema": dp_info.get("input_schema"),
+            "input_default": dp_info.get("input_default"),
+            "output_format": dp_info.get("output_format"),
+            "missing_files": missing_files,
+            "messages": [
+                {
+                    "role": "dotprompt",
+                    "source": f"@file:{rel}",
+                    "file_rel": rel,
+                    "text": (dp_info.get("parsed").template if dp_info.get("parsed") else prompt_source),
+                }
+            ],
+            "placeholders": input_vars,
+            "input_vars": input_vars,
+            "model": eff_model,
+            "eval_rel_path": eval_rel,
+            "eval_path": eval_path,
+            "eval_status": eval_status,
+            "eval_case_count": eval_case_count,
+        }
+
+    slug = agent_prompt_slug(agent_idx, title, nid)
+    messages: List[Dict[str, Any]] = []
+    sys_text = str(((soul.get("prompt") or {}).get("system_prompt")) or "")
+    if sys_text:
+        messages.append({"role": "system", "source": "inline", "file_rel": None, "text": sys_text})
+    if wf_prompt:
+        messages.append({"role": "user", "source": "inline", "file_rel": None, "text": wf_prompt})
+    placeholders = _extract_placeholders(messages, None)
+    eval_rel, eval_path, eval_status, eval_case_count = _inspect_eval_dataset(wf_dir, slug)
+    return {
+        **common,
+        "slug": slug,
+        "prompt_format": "inline",
+        "prompt_status": "inline",
+        "prompt_file": None,
+        "prompt_source": None,
+        "dotprompt": {},
+        "dotprompt_error": None,
+        "dotprompt_model": None,
+        "input_schema": None,
+        "input_default": None,
+        "output_format": None,
+        "missing_files": [],
+        "messages": messages,
+        "placeholders": placeholders,
+        "input_vars": [p for p in placeholders if not p["is_env"]],
+        "model": dsl_model,
+        "eval_rel_path": eval_rel,
+        "eval_path": eval_path,
+        "eval_status": eval_status,
+        "eval_case_count": eval_case_count,
+    }
+
+
 def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]]:
     """Inspect all Dify LLM and Agent nodes in template.yml, their Dotprompt/prompt files, and eval datasets."""
     wf_dir = require_workflow_dir(workflow_dir)
     template_path = find_template_file(wf_dir)
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
+
+    if is_roster_agent_dsl(dsl):
+        return _inspect_roster_agent_dsl(wf_dir, dsl)
 
     if is_model_config_dsl(dsl) and isinstance(dsl.get("model_config"), dict):
         mc = dsl["model_config"]
@@ -416,6 +720,7 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
         ]
 
     nodes_raw = ((dsl.get("workflow") or {}).get("graph") or {}).get("nodes") or []
+    agent_packages = dsl.get("agent_packages") if isinstance(dsl.get("agent_packages"), dict) else {}
     results: List[Dict[str, Any]] = []
     llm_idx = 0
     agent_idx = 0
@@ -426,7 +731,10 @@ def inspect_llm_nodes(workflow_dir: Optional[str] = None) -> List[Dict[str, Any]
         data = node.get("data") or {}
         if data.get("type") == "agent":
             agent_idx += 1
-            results.append(_inspect_agent_node(wf_dir, node, agent_idx))
+            if is_dify_agent_v2_node(data):
+                results.append(_inspect_agent_v2_node(wf_dir, node, agent_idx, agent_packages))
+            else:
+                results.append(_inspect_agent_node(wf_dir, node, agent_idx))
             continue
         if data.get("type") != "llm":
             continue
@@ -710,7 +1018,7 @@ def _resolve_placeholders(
             continue
         lookup[ph["token"]] = "" if val is None else str(val)
     if missing:
-        kind = "Agent" if node_info.get("source_kind") == "agent_node" else "LLM"
+        kind = "Agent" if node_info.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent") else "LLM"
         raise ValueError(f"Missing input(s) for {kind} node '{node_info['title']}': {', '.join(missing)}")
     return lookup
 
@@ -742,8 +1050,10 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
                 text = text.replace(token, val)
             rendered.append({"role": "user", "text": text})
         if (
-            node_info.get("source_kind") == "model_config"
-            and node_info.get("app_mode") in ("chat", "agent-chat")
+            (
+                (node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"))
+                or node_info.get("source_kind") == "roster_agent"
+            )
             and isinstance(inputs, dict)
             and "query" in inputs
             and not any(m.get("role") == "user" for m in rendered)
@@ -761,8 +1071,10 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
             text = text.replace(token, val)
         rendered.append({"role": msg.get("role", "user"), "text": text})
     if (
-        node_info.get("source_kind") == "model_config"
-        and node_info.get("app_mode") in ("chat", "agent-chat")
+        (
+            (node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"))
+            or node_info.get("source_kind") == "roster_agent"
+        )
         and "query" in input_map
         and not any(m.get("role") == "user" for m in rendered)
     ):

@@ -86,12 +86,13 @@ def _write_eval_dataset(node_info: Dict[str, Any], abs_path: str) -> None:
         happy_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=False)
         edge_inputs[alias] = _sample_value(alias, prop_schema, defaults, edge=True)
 
-    if node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat"):
+    if (node_info.get("source_kind") == "model_config" and node_info.get("app_mode") in ("chat", "agent-chat")) or node_info.get("source_kind") == "roster_agent":
         happy_inputs.setdefault("query", "Hello, please help me with a sample request.")
         edge_inputs.setdefault("query", "hi")
 
     meta_base = {"node_id": node_info["node_id"], "node_title": node_info["title"]}
-    agent_tools = (node_info.get("tools") or []) if node_info.get("source_kind") == "agent_node" else []
+    is_agent = node_info.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent")
+    agent_tools = (node_info.get("tools") or []) if is_agent else []
     happy_evaluators: list[Any] = []
     if agent_tools:
         # Starter expectation: the happy path uses the first tool; edit to the real sequence.
@@ -174,7 +175,7 @@ def generate_llm_evals(
 
         # Each file is handled on its own, so a missing tools_<slug>.yaml can be
         # scaffolded without --force overwriting an edited eval_<slug>.yaml.
-        if node_info.get("source_kind") == "agent_node" and node_info.get("tools"):
+        if node_info.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent") and node_info.get("tools"):
             fixture_rel = tools_fixture_rel_path(node_info["slug"])
 
             def _write_fixture(path: str, ni: Dict[str, Any] = node_info) -> None:

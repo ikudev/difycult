@@ -20,6 +20,7 @@ from difycult.core.config import (
     get_workflow_dir,
     get_workflow_name,
     is_model_config_dsl,
+    is_roster_agent_dsl,
     resolve_dist_dir,
 )
 from difycult.llm.prompts import inspect_llm_nodes
@@ -167,7 +168,45 @@ def collect_info(
         app_mode = app_block.get("mode")
         app_mode_norm = str(app_mode or "").strip().lower()
 
-        if is_model_config_dsl(doc):
+        if is_roster_agent_dsl(doc):
+            agent_meta = doc.get("agent") if isinstance(doc.get("agent"), dict) else {}
+            pkg_ref = str(agent_meta.get("package_ref") or "agent_1")
+            pkg = (doc.get("agent_packages") or {}).get(pkg_ref)
+            pkg = pkg if isinstance(pkg, dict) else {}
+            soul = pkg.get("soul") if isinstance(pkg.get("soul"), dict) else {}
+            model_cfg = soul.get("model") if isinstance(soul.get("model"), dict) else {}
+            model_name = ":".join(
+                p for p in (str(model_cfg.get("model_provider") or "").strip(), str(model_cfg.get("model") or "").strip()) if p
+            )
+            tools_cfg = soul.get("tools") if isinstance(soul.get("tools"), dict) else {}
+            dify_tools = tools_cfg.get("dify_tools") if isinstance(tools_cfg.get("dify_tools"), list) else []
+            enabled_tools = [t for t in dify_tools if isinstance(t, dict) and t.get("enabled", True)]
+            start_inputs = [
+                str(v["name"])
+                for v in (soul.get("app_variables") or [])
+                if isinstance(v, dict) and v.get("name")
+            ]
+            payload.update(
+                {
+                    "app_name": app_block.get("name"),
+                    "app_mode": app_mode,
+                    "is_chatflow": False,
+                    "is_model_config": False,
+                    "is_roster_agent": True,
+                    "is_chat_api": app_mode_norm in CHAT_API_MODES,
+                    "model_name": model_name or None,
+                    "agent_tool_count": len(enabled_tools),
+                    "dsl_version": doc.get("version"),
+                    "node_count": 0,
+                    "code_node_count": 0,
+                    "answer_node_count": 0,
+                    "start_inputs": start_inputs,
+                    "end_outputs": [],
+                    "environment_variables": [],
+                    "conversation_variables": [],
+                }
+            )
+        elif is_model_config_dsl(doc):
             mc = doc.get("model_config") if isinstance(doc.get("model_config"), dict) else {}
             form_vars = extract_user_input_form_vars(mc)
             start_inputs = [str(v["variable"]) for v in form_vars if v.get("variable")]
@@ -243,6 +282,7 @@ def collect_info(
                     "app_mode": app_mode,
                     "is_chatflow": app_mode_norm == "advanced-chat",
                     "is_model_config": False,
+                    "is_roster_agent": False,
                     "is_chat_api": app_mode_norm in CHAT_API_MODES,
                     "dsl_version": doc.get("version"),
                     "node_count": len(nodes),
@@ -254,6 +294,24 @@ def collect_info(
                     "conversation_variables": conv_names,
                 }
             )
+
+    try:
+        from difycult.agent_skills.manager import inspect_agent_skills
+
+        inspected_skills = inspect_agent_skills(str(resolved_wf))
+        payload["agent_skill_count"] = len(inspected_skills)
+        payload["agent_skills"] = [
+            {"name": s["name"], "scope": s["scope"], "status": s["status"], "eval_status": s["eval_status"]}
+            for s in inspected_skills
+        ]
+        payload["skill_evals"] = {
+            "ready": sum(1 for s in inspected_skills if s["eval_status"] == "ready"),
+            "missing": sum(1 for s in inspected_skills if s["eval_status"] != "ready"),
+        }
+    except Exception:
+        payload["agent_skill_count"] = 0
+        payload["agent_skills"] = []
+        payload["skill_evals"] = {"ready": 0, "missing": 0}
 
     try:
         inspected = inspect_code_nodes(str(resolved_wf))
@@ -305,10 +363,27 @@ def _print_info_human(info: dict[str, Any]) -> None:
         typer.echo(f"  Authoring mode:   {info.get('authoring_mode')}")
         app_mode_str = str(info.get("app_mode") or "").strip().lower()
         is_mc = bool(info.get("is_model_config"))
+        is_roster = bool(info.get("is_roster_agent"))
         is_chatflow = bool(info.get("is_chatflow"))
         lp = info.get("llm_prompts") or {}
         le = info.get("llm_evals") or {}
-        if is_mc:
+        se = info.get("skill_evals") or {}
+        if is_roster:
+            typer.echo(f"  Model:            {info.get('model_name') or 'unknown'}")
+            typer.echo(f"  Tools:            {info.get('agent_tool_count', 0)} enabled tool(s)")
+            typer.echo(
+                f"  Agent skills:     {info.get('agent_skill_count', 0)} total "
+                f"(evals: {se.get('ready', 0)} ready, {se.get('missing', 0)} missing)"
+            )
+            typer.echo(f"  Spec (.difycult-spec.md): {'present' if info.get('has_spec') else 'absent'}")
+            tc_count = info.get("testcase_count")
+            tc_label = f"{tc_count} case(s)" if info.get("has_testcases") else "none"
+            typer.echo(f"  E2E testcases:    {tc_label}")
+            typer.echo(
+                f"  Prompt / Eval:    prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
+                f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing"
+            )
+        elif is_mc:
             typer.echo(f"  Model:            {info.get('model_name') or 'unknown'}")
             typer.echo(f"  User inputs:      {', '.join(info.get('start_inputs') or []) or '(none)'}")
             if app_mode_str == "agent-chat":
@@ -352,6 +427,11 @@ def _print_info_human(info: dict[str, Any]) -> None:
                 f"(prompts: {lp.get('extracted', 0)} extracted, {lp.get('inline', 0)} inline; "
                 f"evals: {le.get('ready', 0)} ready, {le.get('missing', 0)} missing)"
             )
+            if info.get("agent_skill_count"):
+                typer.echo(
+                    f"  Agent skills:     {info['agent_skill_count']} total "
+                    f"(evals: {se.get('ready', 0)} ready, {se.get('missing', 0)} missing)"
+                )
 
         env_ready = info.get("env_readiness") or {}
         api_labels = {

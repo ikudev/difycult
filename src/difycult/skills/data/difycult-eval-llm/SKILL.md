@@ -22,7 +22,7 @@ metadata:
 
 Evaluate each LLM node and Agent node (`prompts/<slug>.prompt`) in isolation with **`pydantic-evals`** (`llm_evals/eval_<slug>.yaml`) before shipping or running full-workflow E2E tests.
 
-> **Agent nodes** (`type: agent`) run as a tool-calling agent whose tools return **mocks** from `llm_evals/tools_<slug>.yaml` (or a case's `_tool_mocks`), so cases are deterministic and need no live backend. Judge the final text with the usual evaluators and the tool-call sequence with `ToolCalls`. `--live-tools` calls real MCP servers instead. Read `references/agent-nodes.md`.
+> **Agent nodes** (`type: agent`, including Roster Agents `app.mode: agent` and Agent V2 nodes `agent_node_kind: dify_agent`) run as a tool-calling agent whose tools return **mocks** from `llm_evals/tools_<slug>.yaml` (or a case's `_tool_mocks`), so cases are deterministic and need no live backend. If the agent has `@dir:` skills, `eval run` automatically loads progressive-disclosure skill tools (`activate_skill`, `read_skill_file`) and records `activated_skills` (evaluated by `SkillActivated`). Judge the final text with the usual evaluators and the tool-call sequence with `ToolCalls`. For dedicated skill trigger/disambiguation/A/B evaluations, invoke **`difycult-skill`**. `--live-tools` calls real MCP servers instead. Read `references/agent-nodes.md`.
 
 ## 1. Generate evaluation datasets (`difycult eval generate`)
 
