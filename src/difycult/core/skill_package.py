@@ -19,7 +19,9 @@ MAX_SKILL_NAME_LENGTH = 64
 MAX_SKILL_DESCRIPTION_LENGTH = 1024
 MAX_SKILL_MD_BYTES = 2 * 1024 * 1024
 MAX_SKILL_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_SKILL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_SKILL_ENTRIES = 500
+_ZIP_READ_CHUNK_BYTES = 64 * 1024
 MAX_SKILL_BODY_LINES = 500
 MIN_DESCRIPTION_LENGTH = 25
 
@@ -131,6 +133,75 @@ def _can_strip_single_top_level_folder(*, paths: list[str], entry_path: str) -> 
     return len(candidates) == 1 and candidates[0] == entry_path
 
 
+def _read_zip_member_capped(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_bytes: int,
+    source_label: str,
+    member_label: Optional[str] = None,
+) -> bytes:
+    """Read a zip member in chunks while enforcing a hard uncompressed byte cap."""
+    label = member_label or info.filename
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"Member '{label}' in skill archive {source_label} exceeds uncompressed limit ({max_bytes} bytes)"
+        )
+    chunks: list[bytes] = []
+    read_total = 0
+    with zf.open(info, "r") as stream:
+        while True:
+            chunk = stream.read(_ZIP_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > max_bytes:
+                raise ValueError(
+                    f"Member '{label}' in skill archive {source_label} exceeds uncompressed limit ({max_bytes} bytes)"
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _extract_zip_member_capped(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    out_path: str,
+    *,
+    max_bytes: int,
+    source_label: str,
+    member_label: Optional[str] = None,
+) -> int:
+    """Stream a zip member to disk in chunks while enforcing a hard uncompressed byte cap."""
+    label = member_label or info.filename
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"Member '{label}' in skill archive {source_label} exceeds uncompressed limit ({max_bytes} bytes)"
+        )
+    written = 0
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    try:
+        with zf.open(info, "r") as src, open(out_path, "wb") as out_f:
+            while True:
+                chunk = src.read(_ZIP_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError(
+                        f"Member '{label}' in skill archive {source_label} exceeds uncompressed limit ({max_bytes} bytes)"
+                    )
+                out_f.write(chunk)
+    except Exception:
+        if os.path.exists(out_path):
+            try:
+                os.remove(out_path)
+            except OSError:
+                pass
+        raise
+    return written
+
+
 def unpack_skill_zip(
     zip_bytes: bytes,
     dest_dir: str,
@@ -192,11 +263,25 @@ def unpack_skill_zip(
             raise ValueError(f"Skill archive {source_label} is missing root SKILL.md")
 
         skill_md_info = normalized_members[SKILL_MD_NAME]
-        if skill_md_info.file_size > MAX_SKILL_MD_BYTES:
-            raise ValueError(f"SKILL.md in {source_label} exceeds {MAX_SKILL_MD_BYTES} bytes")
+        skill_md_cap = min(MAX_SKILL_MD_BYTES, MAX_SKILL_UNCOMPRESSED_BYTES)
+        if skill_md_info.file_size > skill_md_cap:
+            raise ValueError(f"SKILL.md in {source_label} exceeds {skill_md_cap} bytes")
+
+        declared_total = sum(max(0, info.file_size) for info in normalized_members.values())
+        if declared_total > MAX_SKILL_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"Skill archive {source_label} exceeds uncompressed size limit ({MAX_SKILL_UNCOMPRESSED_BYTES} bytes)"
+            )
 
         try:
-            skill_md_raw = zf.read(skill_md_info).decode("utf-8")
+            skill_md_bytes = _read_zip_member_capped(
+                zf,
+                skill_md_info,
+                max_bytes=skill_md_cap,
+                source_label=source_label,
+                member_label=SKILL_MD_NAME,
+            )
+            skill_md_raw = skill_md_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"SKILL.md in {source_label} must be UTF-8 encoded") from exc
 
@@ -212,17 +297,30 @@ def unpack_skill_zip(
         extracted_files: list[str] = []
 
         for rel in sorted(normalized_members):
-            if rel == SKILL_MD_NAME:
-                payload = skill_md_norm.encode("utf-8")
-            else:
-                payload = zf.read(normalized_members[rel])
-            total_uncompressed += len(payload)
             out_path = os.path.abspath(os.path.join(dest_abs, rel.replace("/", os.sep)))
             if out_path != dest_abs and not out_path.startswith(dest_abs + os.sep):
                 raise ValueError(f"Unsafe destination path for '{rel}'")
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            with open(out_path, "wb") as out_f:
-                out_f.write(payload)
+            remaining = MAX_SKILL_UNCOMPRESSED_BYTES - total_uncompressed
+            if rel == SKILL_MD_NAME:
+                payload = skill_md_norm.encode("utf-8")
+                if len(payload) > remaining:
+                    raise ValueError(
+                        f"Skill archive {source_label} exceeds uncompressed size limit ({MAX_SKILL_UNCOMPRESSED_BYTES} bytes)"
+                    )
+                os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                with open(out_path, "wb") as out_f:
+                    out_f.write(payload)
+                total_uncompressed += len(payload)
+            else:
+                written = _extract_zip_member_capped(
+                    zf,
+                    normalized_members[rel],
+                    out_path,
+                    max_bytes=remaining,
+                    source_label=source_label,
+                    member_label=rel,
+                )
+                total_uncompressed += written
             extracted_files.append(rel)
 
     return {
@@ -247,7 +345,7 @@ def _collect_skill_files(skill_dir: str) -> list[tuple[str, str]]:
     for root, dirs, files in os.walk(abs_root):
         dirs[:] = sorted(d for d in dirs if d not in _IGNORED_DIRS and not d.startswith("."))
         for fname in sorted(files):
-            if fname in _IGNORED_FILES or fname.endswith(_IGNORED_SUFFIXES):
+            if fname.startswith(".") or fname in _IGNORED_FILES or fname.endswith(_IGNORED_SUFFIXES):
                 continue
             abs_file = os.path.join(root, fname)
             rel_os = os.path.relpath(abs_file, abs_root)

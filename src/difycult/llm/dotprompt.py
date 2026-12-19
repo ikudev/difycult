@@ -1014,15 +1014,31 @@ def dify_agent_node_to_dotprompt(
     return f"---\n{fm_yaml}\n---\n{body}\n"
 
 
-def render_dotprompt_with_dify_tokens(parsed_info: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Render a parsed `.prompt` with every input replaced by its Dify ``{{#selector#}}`` token."""
+def render_dotprompt_with_dify_tokens(
+    parsed_info: Dict[str, Any],
+    *,
+    bare_input_style: str = "dify",
+) -> List[Dict[str, str]]:
+    """Render a parsed `.prompt` with inputs replaced by their original token form.
+
+    When ``bare_input_style == "dify"`` (default, for workflow LLM / Agent nodes),
+    inputs not in ``dify.inputs`` become ``{{#var#}}`` tokens (preserving defaults).
+    When ``bare_input_style == "handlebars"`` (for Roster Agents / `model_config`
+    apps), inputs not in ``dify.inputs`` stay as ``{{var}}`` tokens so app
+    variables round-trip faithfully.
+    """
     dify_inputs: Dict[str, str] = parsed_info["dify_inputs"]
     input_tokens: Dict[str, str] = {}
     for alias, selector in dify_inputs.items():
         input_tokens[alias] = "{{#context#}}" if selector == "context" else f"{{{{#{selector}#}}}}"
+    defaults = parsed_info.get("input_default") or {}
     for tv in parsed_info["template_vars"]:
-        if tv not in input_tokens and tv not in (parsed_info.get("input_default") or {}):
-            input_tokens.setdefault(tv, f"{{{{#{tv}#}}}}")
+        if tv in input_tokens:
+            continue
+        if bare_input_style == "handlebars":
+            input_tokens[tv] = f"{{{{{tv}}}}}"
+        elif tv not in defaults:
+            input_tokens[tv] = f"{{{{#{tv}#}}}}"
     env_tokens = {ev: f"{{{{#env.{ev}#}}}}" for ev in parsed_info["env_vars"]}
     rendered = _run_async(
         Dotprompt().render(
@@ -1207,9 +1223,20 @@ def dify_roster_agent_to_dotprompt(
     prompt_cfg = soul.get("prompt") if isinstance(soul.get("prompt"), dict) else {}
     sys_text = str(prompt_cfg.get("system_prompt") or "")
 
+    token_replacements, dify_inputs, ref_input_schema = _alias_dify_refs([sys_text])
+    converted_sys = sys_text
+    for token, replacement in token_replacements.items():
+        converted_sys = converted_sys.replace(token, replacement)
+
     soul_model = soul.get("model") if isinstance(soul.get("model"), dict) else {}
     model_cfg = agent_v2_model_to_dify_model(soul_model)
     input_schema, input_defaults = _soul_app_variables_schema(soul)
+    for k, v in ref_input_schema.items():
+        input_schema.setdefault(k, v)
+    template_vars, _, _ = extract_template_vars_and_env(converted_sys)
+    for tvar in template_vars:
+        if tvar not in input_schema and f"{tvar}?" not in input_schema:
+            input_schema[tvar] = "string"
 
     frontmatter: Dict[str, Any] = {}
     dp_model = dify_model_to_dotprompt(model_cfg)
@@ -1233,12 +1260,14 @@ def dify_roster_agent_to_dotprompt(
         frontmatter["dify.provider"] = str(model_cfg["provider"])
     if soul_model.get("plugin_id"):
         frontmatter["dify.plugin_id"] = str(soul_model["plugin_id"])
+    if dify_inputs:
+        frontmatter["dify.inputs"] = dify_inputs
 
     trailing_newlines = len(sys_text) - len(sys_text.rstrip("\n"))
     if trailing_newlines and sys_text.strip("\n"):
         frontmatter["dify.instruction_trailing_newlines"] = trailing_newlines
 
-    clean_body = sys_text.strip("\n")
+    clean_body = converted_sys.strip("\n")
     body = f'{{{{role "system"}}}}\n{clean_body}' if clean_body else '{{role "system"}}'
 
     fm_yaml = yaml.dump(
@@ -1376,14 +1405,14 @@ def compile_dotprompt_into_roster_agent(
 ) -> Dict[str, Any]:
     """Compile a `.prompt` file back into `agent_package.soul.prompt.system_prompt` and sync `soul.model`."""
     parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
-    messages = render_dotprompt_with_dify_tokens(parsed_info)
+    messages = render_dotprompt_with_dify_tokens(parsed_info, bare_input_style="handlebars")
     instruction, _query = split_agent_messages(
         messages,
         has_role_tags=bool(parsed_info.get("has_role_tags")),
         source_name=parsed_info.get("source_path") or prompt_path,
     )
     trailing = parsed_info.get("dify_ext", {}).get("instruction_trailing_newlines")
-    if isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0:
+    if instruction and isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0:
         instruction += "\n" * trailing
 
     soul = agent_package.get("soul")
@@ -1409,8 +1438,11 @@ def compile_dotprompt_into_agent_v2_node(
     parsed_info = info if info is not None else parse_dotprompt_file(prompt_path)
     messages = render_dotprompt_with_dify_tokens(parsed_info)
     has_roles = bool(parsed_info.get("has_role_tags"))
-    has_system = any(m.get("role") == "system" for m in messages) if has_roles else True
-    has_user = any(m.get("role") == "user" for m in messages) if has_roles else False
+    template_text = parsed_info["parsed"].template if parsed_info.get("parsed") else ""
+    declared_system = bool(re.search(r'\{\{\s*role\s+["\']system["\']\s*\}\}', template_text)) if has_roles else True
+    declared_user = bool(re.search(r'\{\{\s*role\s+["\']user["\']\s*\}\}', template_text)) if has_roles else False
+    has_system = (any(m.get("role") == "system" for m in messages) or declared_system) if has_roles else True
+    has_user = (any(m.get("role") == "user" for m in messages) or declared_user) if has_roles else False
     instruction, wf_prompt = split_agent_messages(
         messages,
         has_role_tags=has_roles,
@@ -1427,9 +1459,13 @@ def compile_dotprompt_into_agent_v2_node(
     sys_ref = roster_agent_prompt_ref(agent_package) if isinstance(agent_package, dict) else None
     job_ref = agent_v2_job_prompt_ref(node_data)
 
-    if isinstance(agent_package, dict) and sys_ref is not None and has_system:
+    if isinstance(agent_package, dict) and sys_ref is not None:
         trailing = dify_ext.get("instruction_trailing_newlines")
-        sys_val = instruction + ("\n" * trailing if isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0 else "")
+        sys_val = (
+            instruction + ("\n" * trailing if isinstance(trailing, int) and not isinstance(trailing, bool) and trailing > 0 else "")
+            if instruction
+            else ""
+        )
         soul = agent_package.setdefault("soul", {})
         if not isinstance(soul, dict):
             soul = {}
@@ -1444,16 +1480,20 @@ def compile_dotprompt_into_agent_v2_node(
         if not isinstance(job, dict):
             job = {}
             node_data["agent_job"] = job
-        if wf_prompt is None and not has_roles:
-            wf_prompt = instruction
-        if wf_prompt is not None:
-            wf_trailing = dify_ext.get("workflow_prompt_trailing_newlines")
-            wf_val = wf_prompt + (
+        if wf_prompt is None:
+            wf_prompt = instruction if not has_roles else ""
+        wf_trailing = dify_ext.get("workflow_prompt_trailing_newlines")
+        wf_val = (
+            wf_prompt
+            + (
                 "\n" * wf_trailing
                 if isinstance(wf_trailing, int) and not isinstance(wf_trailing, bool) and wf_trailing > 0
                 else ""
             )
-            job["workflow_prompt"] = wf_val
+            if wf_prompt
+            else ""
+        )
+        job["workflow_prompt"] = wf_val
 
     return parsed_info
 

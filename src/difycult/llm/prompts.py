@@ -488,6 +488,48 @@ def _inspect_agent_v2_node(
                 dp_config=dp_info.get("config"),
             )
         input_vars = _dotprompt_input_vars(dp_info) if dp_info else []
+        separate_system_prompt: Optional[Dict[str, Any]] = None
+        if job_ref:
+            if sys_ref and sys_ref != job_ref:
+                sys_abs = os.path.join(wf_dir, sys_ref.replace("/", os.sep))
+                if not os.path.isfile(sys_abs):
+                    missing_files.append(sys_ref)
+                    if prompt_status == "extracted":
+                        prompt_status = "missing_file"
+                else:
+                    with open(sys_abs, encoding="utf-8") as sf:
+                        sys_source = sf.read()
+                    sys_dp_error: Optional[str] = None
+                    sys_dp_info: Dict[str, Any] = {}
+                    try:
+                        sys_dp_info = parse_dotprompt_source(sys_source, source_name=sys_ref)
+                    except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                        sys_dp_error = str(exc)
+                        if not dp_error:
+                            dp_error = sys_dp_error
+                        prompt_status = "invalid"
+                    separate_system_prompt = {
+                        "format": "dotprompt",
+                        "file_rel": sys_ref,
+                        "source": sys_source,
+                        "error": sys_dp_error,
+                    }
+                    if sys_dp_info:
+                        known = {v["alias"] for v in input_vars}
+                        sys_vars = _dotprompt_input_vars(sys_dp_info)
+                        input_vars = [v for v in sys_vars if v["alias"] not in known] + input_vars
+            elif not sys_ref:
+                raw_sys = ((soul.get("prompt") or {}).get("system_prompt")) if isinstance(soul.get("prompt"), dict) else None
+                if isinstance(raw_sys, str) and raw_sys:
+                    sys_phs = _extract_placeholders([{"text": raw_sys}], None)
+                    separate_system_prompt = {
+                        "format": "inline",
+                        "text": raw_sys,
+                        "placeholders": sys_phs,
+                    }
+                    known = {v["alias"] for v in input_vars}
+                    input_vars = [p for p in sys_phs if not p["is_env"] and p["alias"] not in known] + input_vars
+
         inline_query = None
         parsed = dp_info.get("parsed") if dp_info else None
         if parsed is not None and wf_prompt and not wf_prompt.startswith("@file:") and not _USER_ROLE_TAG.search(parsed.template):
@@ -500,6 +542,7 @@ def _inspect_agent_v2_node(
         return {
             **common,
             "inline_query": inline_query,
+            "separate_system_prompt": separate_system_prompt,
             "slug": slug,
             "prompt_format": "dotprompt",
             "prompt_status": prompt_status,
@@ -1041,6 +1084,26 @@ def render_llm_messages(node_info: Dict[str, Any], inputs: Any) -> List[Dict[str
             inputs,
             source_name=node_info.get("prompt_file"),
         )
+        sep_sys = node_info.get("separate_system_prompt")
+        if isinstance(sep_sys, dict):
+            if sep_sys.get("format") == "dotprompt":
+                if sep_sys.get("error"):
+                    raise ValueError(
+                        f"Invalid Dotprompt file '{sep_sys.get('file_rel')}': {sep_sys['error']}"
+                    )
+                sys_msgs = render_dotprompt_messages(
+                    sep_sys["source"],
+                    inputs,
+                    source_name=sep_sys.get("file_rel"),
+                )
+                rendered = sys_msgs + rendered
+            elif sep_sys.get("format") == "inline":
+                input_map = inputs if isinstance(inputs, dict) else {"input": inputs}
+                lookup = _resolve_placeholders(node_info, sep_sys.get("placeholders") or [], input_map)
+                text = sep_sys["text"]
+                for token, val in lookup.items():
+                    text = text.replace(token, val)
+                rendered = [{"role": "system", "text": text}] + rendered
         inline_query = node_info.get("inline_query")
         if inline_query:
             input_map = inputs if isinstance(inputs, dict) else {"input": inputs}

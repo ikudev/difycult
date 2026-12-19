@@ -49,9 +49,26 @@ def _find_template_if_exists(wf_dir: str) -> Optional[str]:
     return None
 
 
-def _inspect_eval_dataset(wf_dir: str, eval_slug: str) -> tuple[str, str, str, int]:
-    eval_rel = f"skill_evals/eval_{eval_slug}.yaml"
-    eval_path = os.path.join(wf_dir, "skill_evals", f"eval_{eval_slug}.yaml")
+def _inspect_eval_dataset(
+    wf_dir: str,
+    eval_slug: str,
+    *,
+    fallback_slugs: Optional[list[str]] = None,
+) -> tuple[str, str, str, int]:
+    candidates = [eval_slug]
+    for fb in fallback_slugs or []:
+        if fb and fb not in candidates:
+            candidates.append(fb)
+
+    chosen_slug = eval_slug
+    for cand in candidates:
+        cand_path = os.path.join(wf_dir, "skill_evals", f"eval_{cand}.yaml")
+        if os.path.isfile(cand_path):
+            chosen_slug = cand
+            break
+
+    eval_rel = f"skill_evals/eval_{chosen_slug}.yaml"
+    eval_path = os.path.join(wf_dir, "skill_evals", f"eval_{chosen_slug}.yaml")
     case_count = 0
     if not os.path.isfile(eval_path):
         status = "missing"
@@ -160,7 +177,22 @@ def inspect_agent_skills(workflow_dir: Optional[str] = None) -> List[Dict[str, A
             dsl = yaml.safe_load(f) or {}
 
     agents = _agent_entries_from_dsl(dsl) if isinstance(dsl, dict) else []
-    multi_agent = len(agents) > 1
+    skill_agent_owners: dict[str, set[str]] = {}
+    for ag in agents:
+        pkg = ag["pkg"]
+        soul = pkg.get("soul") if isinstance(pkg.get("soul"), dict) else {}
+        for entry in (soul.get("config_skills") or []):
+            if isinstance(entry, dict):
+                raw_name = str(entry.get("name") or "").strip()
+                if raw_name:
+                    safe_name = re.sub(r"[^a-zA-Z0-9_]+", "_", raw_name).strip("_").lower() or "skill"
+                    skill_agent_owners.setdefault(safe_name, set()).add(str(ag["agent_slug"]))
+        for entry in (pkg.get("workspace_skills") or []):
+            if isinstance(entry, dict):
+                raw_name = str(entry.get("name") or "").strip()
+                if raw_name:
+                    safe_name = re.sub(r"[^a-zA-Z0-9_]+", "_", raw_name).strip("_").lower() or "skill"
+                    skill_agent_owners.setdefault(safe_name, set()).add(str(ag["agent_slug"]))
     results: List[Dict[str, Any]] = []
     wired_dirs: set[str] = set()
 
@@ -221,8 +253,17 @@ def inspect_agent_skills(workflow_dir: Optional[str] = None) -> List[Dict[str, A
             elif not rel_dir and entry.get("is_missing"):
                 status = "remote_missing"
 
-            eval_slug = _eval_slug(ag["agent_slug"], sname or "skill", multi_agent=multi_agent)
-            eval_rel, eval_path, eval_status, eval_cases = _inspect_eval_dataset(wf_dir, eval_slug)
+            skill_key_name = sname or str(fm.get("name") or "skill")
+            safe_skill_key = re.sub(r"[^a-zA-Z0-9_]+", "_", skill_key_name).strip("_").lower() or "skill"
+            has_collision = len(skill_agent_owners.get(safe_skill_key, set())) > 1
+            eval_slug = _eval_slug(ag["agent_slug"], skill_key_name, multi_agent=has_collision)
+            scoped_slug = _eval_slug(ag["agent_slug"], skill_key_name, multi_agent=True)
+            fallbacks = [scoped_slug] if not has_collision else []
+            eval_rel, eval_path, eval_status, eval_cases = _inspect_eval_dataset(
+                wf_dir,
+                eval_slug,
+                fallback_slugs=fallbacks,
+            )
 
             item = {
                 "name": sname or str(fm.get("name") or ""),

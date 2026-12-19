@@ -760,10 +760,22 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                         merged_dify_inputs.update(dp_info.get("dify_inputs") or {})
                         if isinstance(pkg_copy, dict):
                             sys_compiled = ((pkg_copy.get("soul") or {}).get("prompt") or {}).get("system_prompt")
-                            if isinstance(sys_compiled, str) and not sys_compiled.startswith("@file:"):
+                            if isinstance(sys_compiled, str) and sys_compiled.startswith("@file:"):
+                                if sys_ref == ref_path:
+                                    errors.append(
+                                        f"{label(nid)} ({ref_path}): compiled agent_packages.{pkg_ref} "
+                                        f"system_prompt still contains unresolved placeholder '{sys_compiled}'"
+                                    )
+                            elif isinstance(sys_compiled, str):
                                 resolved_msgs.append(("system", sys_compiled))
                         wf_compiled = ((compiled_data.get("agent_job") or {}) if isinstance(compiled_data, dict) else {}).get("workflow_prompt")
-                        if isinstance(wf_compiled, str) and not wf_compiled.startswith("@file:"):
+                        if isinstance(wf_compiled, str) and wf_compiled.startswith("@file:"):
+                            if job_ref == ref_path:
+                                errors.append(
+                                    f"{label(nid)} ({ref_path}): compiled agent_job.workflow_prompt "
+                                    f"still contains unresolved placeholder '{wf_compiled}'"
+                                )
+                        elif isinstance(wf_compiled, str):
                             resolved_msgs.append(("user", wf_compiled))
 
                 if resolved_msgs:

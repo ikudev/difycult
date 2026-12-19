@@ -624,5 +624,250 @@ class TestAgentSkills(unittest.TestCase):
             self.assertEqual(rep_node_ev["results"][0]["activated_skills"], ["refund-requests"])
 
 
+class TestPR4ReviewFixes(unittest.TestCase):
+    """Regression tests for all 6 findings from PR #4 review."""
+
+    def test_pack_skill_dir_skips_dotfiles(self):
+        from difycult.core.skill_package import pack_skill_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = os.path.join(tmp, "demo-skill")
+            os.makedirs(skill_dir, exist_ok=True)
+            with open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8") as f:
+                f.write(
+                    "---\nname: demo-skill\ndescription: Use when handling demo requests for testing.\n---\n"
+                    "# Demo\nRun scripts/run.py.\n"
+                )
+            with open(os.path.join(skill_dir, ".env"), "w", encoding="utf-8") as f:
+                f.write("API_KEY=super-secret\n")
+            with open(os.path.join(skill_dir, ".env.local"), "w", encoding="utf-8") as f:
+                f.write("TOKEN=local-secret\n")
+            os.makedirs(os.path.join(skill_dir, "scripts"), exist_ok=True)
+            with open(os.path.join(skill_dir, "scripts", "run.py"), "w", encoding="utf-8") as f:
+                f.write("print('ok')\n")
+            with open(os.path.join(skill_dir, "scripts", ".secret"), "w", encoding="utf-8") as f:
+                f.write("nope\n")
+
+            zbytes, manifest = pack_skill_dir(skill_dir)
+            self.assertNotIn(".env", manifest["files"])
+            self.assertNotIn(".env.local", manifest["files"])
+            self.assertNotIn("scripts/.secret", manifest["files"])
+            self.assertIn("SKILL.md", manifest["files"])
+            self.assertIn("scripts/run.py", manifest["files"])
+
+            with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+                names = zf.namelist()
+            self.assertFalse(any(os.path.basename(n).startswith(".") for n in names))
+
+    def test_unpack_skill_zip_rejects_zip_bomb(self):
+        from difycult.core import skill_package
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "SKILL.md",
+                "---\nname: bomb-skill\ndescription: Use when testing zip bomb protection.\n---\n# Bomb\n",
+            )
+            zf.writestr("references/big.txt", b"A" * (200 * 1024))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(skill_package, "MAX_SKILL_UNCOMPRESSED_BYTES", 50 * 1024):
+                with self.assertRaises(ValueError) as ctx:
+                    unpack_skill_zip(buf.getvalue(), tmp, source_label="bomb.zip")
+                self.assertIn("uncompressed", str(ctx.exception).lower())
+
+    def test_empty_agent_v2_prompt_side_overwrites_file_ref(self):
+        from difycult.core.template_builder import build_agent_package
+        from difycult.llm.dotprompt import (
+            compile_dotprompt_into_agent_v2_node,
+            dify_agent_v2_node_to_dotprompt,
+        )
+
+        # Case 1: empty system_prompt + non-empty workflow_prompt
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = build_agent_package(name="Helper", system_prompt="")
+            node = {
+                "id": "n1",
+                "data": {
+                    "type": "agent",
+                    "title": "Helper",
+                    "agent_node_kind": "dify_agent",
+                    "agent_binding": {"package_ref": "agent_1"},
+                    "agent_job": {"workflow_prompt": "Do the job"},
+                },
+            }
+            dp_text = dify_agent_v2_node_to_dotprompt(node, pkg, package_ref="agent_1")
+            p_path = os.path.join(tmp, "helper.prompt")
+            with open(p_path, "w", encoding="utf-8") as f:
+                f.write(dp_text)
+
+            pkg["soul"]["prompt"]["system_prompt"] = "@file:prompts/helper.prompt"
+            node["data"]["agent_job"]["workflow_prompt"] = "@file:prompts/helper.prompt"
+            compile_dotprompt_into_agent_v2_node(p_path, node["data"], pkg)
+            self.assertEqual(pkg["soul"]["prompt"]["system_prompt"], "")
+            self.assertEqual(node["data"]["agent_job"]["workflow_prompt"], "Do the job")
+
+        # Case 2: non-empty system_prompt + empty workflow_prompt
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = build_agent_package(name="Helper", system_prompt="Be concise.")
+            node = {
+                "id": "n1",
+                "data": {
+                    "type": "agent",
+                    "title": "Helper",
+                    "agent_node_kind": "dify_agent",
+                    "agent_binding": {"package_ref": "agent_1"},
+                    "agent_job": {"workflow_prompt": ""},
+                },
+            }
+            dp_text = dify_agent_v2_node_to_dotprompt(node, pkg, package_ref="agent_1")
+            p_path = os.path.join(tmp, "helper.prompt")
+            with open(p_path, "w", encoding="utf-8") as f:
+                f.write(dp_text)
+
+            pkg["soul"]["prompt"]["system_prompt"] = "@file:prompts/helper.prompt"
+            node["data"]["agent_job"]["workflow_prompt"] = "@file:prompts/helper.prompt"
+            compile_dotprompt_into_agent_v2_node(p_path, node["data"], pkg)
+            self.assertEqual(pkg["soul"]["prompt"]["system_prompt"], "Be concise.")
+            self.assertEqual(node["data"]["agent_job"]["workflow_prompt"], "")
+
+    def test_roster_agent_prompt_round_trips_vars_and_dify_refs(self):
+        from difycult.core.template_builder import build_agent_package
+        from difycult.llm.dotprompt import (
+            compile_dotprompt_into_roster_agent,
+            dify_roster_agent_to_dotprompt,
+            parse_dotprompt_source,
+        )
+
+        original = "Hello {{customer_name}}. Today is {{#sys.date#}}."
+        pkg = build_agent_package(
+            name="Greeter",
+            system_prompt=original,
+        )
+        pkg["soul"]["app_variables"] = [
+            {"name": "customer_name", "type": "string", "required": True, "default": "Guest"}
+        ]
+        dp_text = dify_roster_agent_to_dotprompt(pkg, package_ref="agent_1")
+        parsed = parse_dotprompt_source(dp_text, source_name="prompts/agent.prompt")
+        self.assertEqual(parsed["raw_dify_tokens"], [])
+        self.assertEqual(parsed["dify_inputs"].get("date"), "sys.date")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_path = os.path.join(tmp, "agent.prompt")
+            with open(p_path, "w", encoding="utf-8") as f:
+                f.write(dp_text)
+            compiled_pkg = build_agent_package(name="Greeter", system_prompt="@file:prompts/agent.prompt")
+            compile_dotprompt_into_roster_agent(p_path, compiled_pkg)
+            self.assertEqual(compiled_pkg["soul"]["prompt"]["system_prompt"], original)
+
+    def test_v2_node_eval_includes_separate_and_inline_system_prompt(self):
+        from difycult.core.template_builder import Graph, build_agent_package
+        from difycult.llm.prompts import inspect_llm_nodes, render_llm_messages
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "prompts"), exist_ok=True)
+            sys_prompt_path = os.path.join(tmp, "prompts", "agent_shared.prompt")
+            job_prompt_path = os.path.join(tmp, "prompts", "job.prompt")
+            with open(sys_prompt_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "---\n"
+                    "model: openai/gpt-4o-mini\n"
+                    "dify.node_type: roster_agent\n"
+                    "---\n"
+                    '{{role "system"}}\n'
+                    "SYSTEM_GUARDRAIL_XYZ\n"
+                )
+            with open(job_prompt_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "---\n"
+                    "model: openai/gpt-4o-mini\n"
+                    "dify.node_type: agent_v2\n"
+                    "input:\n"
+                    "  schema:\n"
+                    "    query: string\n"
+                    "---\n"
+                    '{{role "user"}}\n'
+                    "Handle: {{query}}\n"
+                )
+
+            g = Graph("wf")
+            pkg = build_agent_package(name="Shared", system_prompt="@file:prompts/agent_shared.prompt")
+            g.agent_v2(
+                2,
+                "Worker",
+                "agent_1",
+                workflow_prompt="@file:prompts/job.prompt",
+            )
+            dsl = {
+                "app": {"name": "v2-sep-sys", "mode": "workflow"},
+                "workflow": {"graph": {"nodes": g.nodes, "edges": g.edges}},
+            }
+            dsl["agent_packages"] = {"agent_1": pkg}
+            with open(os.path.join(tmp, "template.yml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump(dsl, f, sort_keys=False)
+
+            nodes = inspect_llm_nodes(tmp)
+            self.assertEqual(len(nodes), 1)
+            msgs = render_llm_messages(nodes[0], {"query": "refund please"})
+            self.assertEqual(msgs[0]["role"], "system")
+            self.assertIn("SYSTEM_GUARDRAIL_XYZ", msgs[0]["text"])
+            self.assertEqual(msgs[1]["role"], "user")
+            self.assertIn("refund please", msgs[1]["text"])
+
+            # Also verify inline system_prompt + separate job @file:
+            dsl["agent_packages"]["agent_1"]["soul"]["prompt"]["system_prompt"] = "INLINE_SYS_ABC"
+            with open(os.path.join(tmp, "template.yml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump(dsl, f, sort_keys=False)
+            nodes_inline = inspect_llm_nodes(tmp)
+            msgs_inline = render_llm_messages(nodes_inline[0], {"query": "check status"})
+            self.assertEqual(msgs_inline[0]["role"], "system")
+            self.assertEqual(msgs_inline[0]["text"], "INLINE_SYS_ABC")
+            self.assertEqual(msgs_inline[1]["role"], "user")
+            self.assertIn("check status", msgs_inline[1]["text"])
+
+    def test_skill_eval_slug_stable_when_second_agent_added(self):
+        from difycult.core.template_builder import Graph, build_agent_package
+
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_a = os.path.join(tmp, "skills", "refunds")
+            skill_b = os.path.join(tmp, "skills", "billing")
+            for sdir, sname in ((skill_a, "refunds"), (skill_b, "billing")):
+                os.makedirs(sdir, exist_ok=True)
+                with open(os.path.join(sdir, "SKILL.md"), "w", encoding="utf-8") as f:
+                    f.write(
+                        f"---\nname: {sname}\ndescription: Use when handling {sname} requests from users.\n---\n# {sname}\n"
+                    )
+            os.makedirs(os.path.join(tmp, "skill_evals"), exist_ok=True)
+            with open(os.path.join(tmp, "skill_evals", "eval_refunds.yaml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump({"cases": [{"name": "T-01", "inputs": {"query": "refund"}}]}, f)
+
+            g = Graph("wf")
+            pkg_a = build_agent_package(
+                name="AgentA",
+                system_prompt="Help with refunds.",
+                skills=[{"name": "refunds", "file_id": "@dir:skills/refunds"}],
+            )
+            pkg_b = build_agent_package(
+                name="AgentB",
+                system_prompt="Help with billing.",
+                skills=[{"name": "billing", "file_id": "@dir:skills/billing"}],
+            )
+            g.agent_v2(2, "AgentA", "agent_a", workflow_prompt="hi")
+            g.agent_v2(3, "AgentB", "agent_b", workflow_prompt="hi")
+            dsl = {
+                "app": {"name": "multi-agent", "mode": "workflow"},
+                "workflow": {"graph": {"nodes": g.nodes, "edges": g.edges}},
+            }
+            dsl["agent_packages"] = {"agent_a": pkg_a, "agent_b": pkg_b}
+            with open(os.path.join(tmp, "template.yml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump(dsl, f, sort_keys=False)
+
+            skills = inspect_agent_skills(tmp)
+            by_name = {s["name"]: s for s in skills}
+            self.assertEqual(by_name["refunds"]["eval_slug"], "refunds")
+            self.assertEqual(by_name["refunds"]["eval_status"], "ready")
+            self.assertEqual(by_name["billing"]["eval_slug"], "billing")
+
+
 if __name__ == "__main__":
     unittest.main()

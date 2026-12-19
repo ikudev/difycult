@@ -235,6 +235,41 @@ def _collect_and_compile_agent_resources(
     return skill_archives, file_assets, icons, skill_count
 
 
+def _assert_no_unresolved_prompt_refs(dsl: dict) -> None:
+    """Fail the build if any `@file:` prompt placeholder remains after compilation."""
+    unresolved: list[str] = []
+    mc = dsl.get("model_config")
+    if isinstance(mc, dict):
+        pre = mc.get("pre_prompt")
+        if isinstance(pre, str) and pre.startswith("@file:"):
+            unresolved.append(f"model_config.pre_prompt={pre}")
+
+    agent_pkgs = dsl.get("agent_packages")
+    if isinstance(agent_pkgs, dict):
+        for pkg_ref, pkg in agent_pkgs.items():
+            if not isinstance(pkg, dict):
+                continue
+            sys_ref = roster_agent_prompt_ref(pkg)
+            if sys_ref:
+                unresolved.append(f"agent_packages.{pkg_ref}.soul.prompt.system_prompt=@file:{sys_ref}")
+
+    for node in ((dsl.get("workflow") or {}).get("graph") or {}).get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        data = node.get("data") or {}
+        if data.get("type") == "agent" and is_dify_agent_v2_node(data):
+            job_ref = agent_v2_job_prompt_ref(data)
+            if job_ref:
+                nid = node.get("id", "")
+                unresolved.append(f"node[{nid}].agent_job.workflow_prompt=@file:{job_ref}")
+
+    if unresolved:
+        raise ValueError(
+            "Unresolved @file: prompt placeholder(s) remain after compiling: "
+            + ", ".join(unresolved)
+        )
+
+
 def build_dsl(
     inject_env: bool = True,
     out_path: Optional[str] = None,
@@ -399,6 +434,8 @@ def build_dsl(
                 name = ev.get("name")
                 if name and not name.startswith("DIFY_") and os.environ.get(name):
                     ev["value"] = os.environ[name]
+
+    _assert_no_unresolved_prompt_refs(dsl)
 
     has_resources = _has_local_agent_resources(dsl)
     if fmt == "ifpkg":
