@@ -134,6 +134,50 @@ def agent_tool_definitions(node_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return definitions
 
 
+def agent_v2_tool_definitions(agent_package: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Derive LLM-facing tool definitions from an Agent V2 ``soul.tools.dify_tools`` list."""
+    if not isinstance(agent_package, dict):
+        return []
+    soul = agent_package.get("soul") if isinstance(agent_package.get("soul"), dict) else {}
+    tools_cfg = soul.get("tools") if isinstance(soul.get("tools"), dict) else {}
+    raw_tools = tools_cfg.get("dify_tools") if isinstance(tools_cfg.get("dify_tools"), list) else []
+    definitions: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for tool in raw_tools:
+        if not isinstance(tool, dict) or tool.get("enabled") is False:
+            continue
+        name = str(tool.get("tool_name") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        parameters: Dict[str, Any] = {"type": "object", "properties": {}}
+        if isinstance(tool.get("schemas"), list):
+            properties: Dict[str, Any] = {}
+            required: List[str] = []
+            for param in tool["schemas"]:
+                if not isinstance(param, dict) or not param.get("name"):
+                    continue
+                pname = str(param["name"])
+                if param.get("form", "llm") != "llm":
+                    continue
+                properties[pname] = _param_json_schema(param)
+                if param.get("required"):
+                    required.append(pname)
+            parameters["properties"] = properties
+            if required:
+                parameters["required"] = required
+        definitions.append(
+            {
+                "name": name,
+                "description": str(tool.get("tool_description") or tool.get("provider") or name),
+                "parameters": parameters,
+                "provider": str(tool.get("provider") or tool.get("provider_id") or ""),
+                "type": str(tool.get("provider_type") or ""),
+            }
+        )
+    return definitions
+
+
 def agent_max_iterations(node_data: Dict[str, Any]) -> Optional[int]:
     """Return ``agent_parameters.maximum_iterations`` as an int, if set."""
     param = agent_parameter(node_data, "maximum_iterations") or {}
@@ -316,6 +360,17 @@ def execute_agent_node_call(
     unmocked: List[Dict[str, Any]] = []
     tools: List[Any] = []
     toolsets: List[Any] = []
+
+    skill_tracker: Dict[str, Any] = {"activated_skills": [], "skill_files_read": []}
+    skill_records = _load_agent_node_skills(node_info)
+    if skill_records:
+        from difycult.agent_skills.runtime import build_skill_catalog_prompt, build_skill_tools
+
+        catalog = build_skill_catalog_prompt(skill_records)
+        if catalog:
+            system_parts.append(catalog)
+        tools.extend(build_skill_tools(skill_records, skill_tracker))
+
     if live_tools:
         if not fixture.get("mcp_servers"):
             raise RuntimeError(
@@ -352,10 +407,29 @@ def execute_agent_node_call(
             f"'difycult[google]', or 'difycult[all-llm]'. ({exc})"
         ) from exc
 
-    set_eval_attribute("tool_calls", collect_tool_calls(result.all_messages()))
+    all_calls = collect_tool_calls(result.all_messages())
+    if skill_records:
+        set_eval_attribute("activated_skills", skill_tracker["activated_skills"])
+        set_eval_attribute("skill_files_read", skill_tracker["skill_files_read"])
+        all_calls = [c for c in all_calls if c["name"] not in ("activate_skill", "read_skill_file")]
+    set_eval_attribute("tool_calls", all_calls)
     if not live_tools:
         set_eval_attribute("unmocked_tool_calls", unmocked)
     return str(result.output)
+
+
+def _load_agent_node_skills(node_info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    skills_meta = node_info.get("skills") or []
+    if not skills_meta:
+        return []
+    from difycult.agent_skills.runtime import load_skill_record
+
+    records: List[Dict[str, Any]] = []
+    for sk in skills_meta:
+        sdir = sk.get("skill_dir") if isinstance(sk, dict) else None
+        if sdir and os.path.isdir(sdir):
+            records.append(load_skill_record(sdir))
+    return records
 
 
 def _make_mock_tool(name: str, case_mocks: Any, node_mocks: Any, unmocked: List[Dict[str, Any]]):
@@ -499,16 +573,20 @@ class ToolMocksCovered(Evaluator[Any, Any, Any]):
         return EvaluationReason(value=True, reason="All tool calls were mocked")
 
 
-CUSTOM_EVALUATOR_TYPES = (ToolCalls, ToolMocksCovered)
+from difycult.agent_skills.evaluators import SkillActivated
+
+CUSTOM_EVALUATOR_TYPES = (ToolCalls, ToolMocksCovered, SkillActivated)
 
 
 __all__ = [
     "CUSTOM_EVALUATOR_TYPES",
     "TOOL_MOCKS_KEY",
+    "SkillActivated",
     "ToolCalls",
     "ToolMocksCovered",
     "agent_max_iterations",
     "agent_tool_definitions",
+    "agent_v2_tool_definitions",
     "collect_tool_calls",
     "execute_agent_node_call",
     "load_tools_fixture",

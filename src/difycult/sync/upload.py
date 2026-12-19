@@ -14,10 +14,21 @@ from difycult.core.package import is_ifpkg_file
 
 
 def _resolve_upload_file(wf_name: str, resolved_dist: str) -> str:
-    for ext in (".yml", ".yaml", ".ifpkg"):
-        candidate = os.path.join(resolved_dist, f"{wf_name}{ext}")
-        if os.path.isfile(candidate):
-            return candidate
+    ifpkg_path = os.path.join(resolved_dist, f"{wf_name}.ifpkg")
+    yml_candidates = [
+        os.path.join(resolved_dist, f"{wf_name}{ext}")
+        for ext in (".yml", ".yaml")
+        if os.path.isfile(os.path.join(resolved_dist, f"{wf_name}{ext}"))
+    ]
+    if os.path.isfile(ifpkg_path):
+        if not yml_candidates:
+            return ifpkg_path
+        newest_yml = max(os.path.getmtime(p) for p in yml_candidates)
+        if os.path.getmtime(ifpkg_path) >= newest_yml:
+            return ifpkg_path
+        return yml_candidates[0]
+    if yml_candidates:
+        return yml_candidates[0]
     return os.path.join(resolved_dist, f"{wf_name}.yml")
 
 

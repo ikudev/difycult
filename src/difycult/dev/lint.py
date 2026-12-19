@@ -11,10 +11,13 @@ from difycult.core.config import (
     GRAPH_APP_MODES,
     MODEL_CONFIG_APP_MODES,
     extract_user_input_form_vars,
+    is_dify_agent_v2_node,
     is_model_config_dsl,
+    is_roster_agent_dsl,
     normalize_app_mode,
     require_workflow_dir,
 )
+from difycult.core.skill_package import SKILL_MD_NAME, validate_skill_directory
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
@@ -22,12 +25,17 @@ from difycult.llm.dotprompt import (
     AgentPromptLinkError,
     agent_parameter,
     agent_prompt_ref,
+    agent_v2_job_prompt_ref,
     check_agent_prompt_links,
+    check_agent_v2_prompt_links,
     compile_dotprompt_into_agent_node,
+    compile_dotprompt_into_agent_v2_node,
     compile_dotprompt_into_dify_node,
     compile_dotprompt_into_model_config,
+    compile_dotprompt_into_roster_agent,
     extract_template_vars_and_env,
     parse_dotprompt_file,
+    roster_agent_prompt_ref,
 )
 
 SPECIAL_SELECTOR_ROOTS = {"sys", "env", "conversation", "rag"}
@@ -302,6 +310,206 @@ def _lint_model_config_dsl(
             warnings.append("Completion app (mode: completion) has empty model_config.pre_prompt")
 
 
+def _desc_tokens(text: str) -> set[str]:
+    stop = {"the", "and", "for", "with", "when", "user", "asks", "use", "this", "skill", "from", "into", "that"}
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+        if tok not in stop
+    }
+
+
+def _agent_package_tool_names(agent_package: dict) -> set[str]:
+    soul = agent_package.get("soul") if isinstance(agent_package.get("soul"), dict) else {}
+    tools = soul.get("tools") if isinstance(soul.get("tools"), dict) else {}
+    names: set[str] = set()
+    for t in tools.get("dify_tools") or []:
+        if isinstance(t, dict) and t.get("enabled", True) and t.get("tool_name"):
+            names.add(str(t["tool_name"]))
+    return names
+
+
+def _lint_agent_package_skills(
+    workflow_dir: str,
+    package_ref: str,
+    agent_package: object,
+    errors: List[str],
+    warnings: List[str],
+    *,
+    wired_skill_dirs: Optional[set[str]] = None,
+) -> None:
+    """Validate skills, config_files, and sibling overlap inside one `agent_packages[ref]`."""
+    if not isinstance(agent_package, dict):
+        errors.append(f"agent_packages.{package_ref} must be a mapping")
+        return
+    soul = agent_package.get("soul") if isinstance(agent_package.get("soul"), dict) else {}
+    config_skills = soul.get("config_skills") if isinstance(soul.get("config_skills"), list) else []
+    workspace_skills = agent_package.get("workspace_skills") if isinstance(agent_package.get("workspace_skills"), list) else []
+    config_files = soul.get("config_files") if isinstance(soul.get("config_files"), list) else []
+    avail_tools = _agent_package_tool_names(agent_package)
+
+    seen_names: set[str] = set()
+    sibling_descriptions: list[tuple[str, str]] = []
+
+    def _check_skill_entry(entry: object, *, scope_label: str, dir_key: str) -> None:
+        if not isinstance(entry, dict):
+            errors.append(f"agent_packages.{package_ref}.{scope_label} entry must be a mapping")
+            return
+        sname = str(entry.get("name") or "").strip()
+        if not sname:
+            errors.append(f"agent_packages.{package_ref}.{scope_label} entry requires 'name'")
+            return
+        if sname in seen_names:
+            errors.append(f"agent_packages.{package_ref}: duplicate skill name '{sname}'")
+        seen_names.add(sname)
+
+        ref_val = entry.get(dir_key)
+        if isinstance(ref_val, str) and ref_val.startswith("@dir:"):
+            rel_dir = ref_val[len("@dir:"):].strip()
+            abs_dir = os.path.abspath(os.path.join(workflow_dir, rel_dir.replace("/", os.sep)))
+            if wired_skill_dirs is not None:
+                wired_skill_dirs.add(abs_dir)
+            s_errors, s_warnings, s_meta = validate_skill_directory(
+                abs_dir,
+                expected_name=sname,
+                available_tools=avail_tools,
+            )
+            for se in s_errors:
+                errors.append(f"skill '{sname}' ({rel_dir}): {se}")
+            for sw in s_warnings:
+                warnings.append(f"skill '{sname}' ({rel_dir}): {sw}")
+            desc = str(s_meta.get("description") or entry.get("description") or "").strip()
+            if desc:
+                sibling_descriptions.append((sname, desc))
+        else:
+            if entry.get("is_missing"):
+                warnings.append(f"agent_packages.{package_ref}: skill '{sname}' is marked is_missing without @dir:")
+            elif scope_label == "workspace_skills" and entry.get("description"):
+                sibling_descriptions.append((sname, str(entry["description"])))
+
+    for cs in config_skills:
+        _check_skill_entry(cs, scope_label="soul.config_skills", dir_key="file_id")
+    for ws in workspace_skills:
+        _check_skill_entry(ws, scope_label="workspace_skills", dir_key="source")
+
+    # Sibling description overlap check (Jaccard >= 0.65 -> routing ambiguity risk)
+    for i in range(len(sibling_descriptions)):
+        name_a, desc_a = sibling_descriptions[i]
+        tok_a = _desc_tokens(desc_a)
+        if len(tok_a) < 4:
+            continue
+        for j in range(i + 1, len(sibling_descriptions)):
+            name_b, desc_b = sibling_descriptions[j]
+            tok_b = _desc_tokens(desc_b)
+            if len(tok_b) < 4:
+                continue
+            union = tok_a | tok_b
+            jaccard = len(tok_a & tok_b) / len(union) if union else 0.0
+            if jaccard >= 0.65:
+                warnings.append(
+                    f"agent_packages.{package_ref}: skills '{name_a}' and '{name_b}' have overlapping descriptions "
+                    f"(similarity={jaccard:.2f}); sharpen trigger phrases so the agent routes reliably"
+                )
+
+    for idx_f, cf in enumerate(config_files):
+        if not isinstance(cf, dict):
+            continue
+        fid = cf.get("file_id")
+        if isinstance(fid, str) and fid.startswith("@file:"):
+            rel_f = fid[len("@file:"):].strip()
+            abs_f = os.path.join(workflow_dir, rel_f.replace("/", os.sep))
+            if not os.path.isfile(abs_f):
+                errors.append(
+                    f"agent_packages.{package_ref}.soul.config_files[{idx_f}] @file target missing: {abs_f}"
+                )
+
+
+def _check_orphan_skills(
+    workflow_dir: str,
+    wired_skill_dirs: set[str],
+    warnings: List[str],
+) -> None:
+    skills_root = os.path.join(workflow_dir, "skills")
+    if not os.path.isdir(skills_root):
+        return
+    for root, dirs, files in os.walk(skills_root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__")
+        if SKILL_MD_NAME in files:
+            abs_dir = os.path.abspath(root)
+            if abs_dir not in wired_skill_dirs:
+                rel = os.path.relpath(abs_dir, workflow_dir).replace(os.sep, "/")
+                warnings.append(
+                    f"Skill directory '{rel}' is not wired into any agent in template.yml"
+                )
+
+
+def _lint_roster_agent_dsl(
+    workflow_dir: str,
+    dsl: dict,
+    errors: List[str],
+    warnings: List[str],
+) -> None:
+    """Validate a standalone Roster Agent DSL (`app.mode: agent` + `agent_packages`)."""
+    if isinstance(dsl.get("workflow"), dict):
+        errors.append("Roster Agent (mode: agent) must not define a top-level 'workflow' section")
+    if isinstance(dsl.get("model_config"), dict):
+        errors.append("Roster Agent (mode: agent) must not define a top-level 'model_config' section")
+
+    agent_meta = dsl.get("agent")
+    agent_pkgs = dsl.get("agent_packages")
+    pkg_ref = agent_meta.get("package_ref") if isinstance(agent_meta, dict) else None
+    if not isinstance(pkg_ref, str) or not pkg_ref:
+        errors.append("Roster Agent (mode: agent) requires agent.package_ref")
+        return
+    if not isinstance(agent_pkgs, dict) or pkg_ref not in agent_pkgs:
+        errors.append(f"Roster Agent references missing agent_packages['{pkg_ref}']")
+        return
+
+    pkg = agent_pkgs[pkg_ref]
+    if not isinstance(pkg, dict):
+        errors.append(f"agent_packages.{pkg_ref} must be a mapping")
+        return
+    soul = pkg.get("soul") if isinstance(pkg.get("soul"), dict) else {}
+    model_cfg = soul.get("model") if isinstance(soul.get("model"), dict) else None
+    if not model_cfg or not str(model_cfg.get("model") or "").strip():
+        errors.append(f"agent_packages.{pkg_ref}.soul.model must define a non-empty 'model'")
+
+    sys_ref = roster_agent_prompt_ref(pkg)
+    if sys_ref:
+        prompt_path = os.path.join(workflow_dir, sys_ref.replace("/", os.sep))
+        if not os.path.isfile(prompt_path):
+            errors.append(f"agent_packages.{pkg_ref} @file prompt target missing: {prompt_path}")
+        else:
+            try:
+                dp_info = parse_dotprompt_file(prompt_path)
+                for bad_tok in dp_info.get("raw_dify_tokens") or []:
+                    errors.append(
+                        f"agent_packages.{pkg_ref} ({sys_ref}): raw Dify token '{bad_tok}' in Dotprompt body"
+                    )
+                if not (dp_info.get("raw_dify_tokens") or []):
+                    compile_dotprompt_into_roster_agent(prompt_path, copy.deepcopy(pkg), info=dp_info)
+            except (DotpromptError, FrontmatterError, ValueError, yaml.YAMLError) as exc:
+                errors.append(f"agent_packages.{pkg_ref} ({sys_ref}): invalid Dotprompt: {exc}")
+    else:
+        prompt_cfg = soul.get("prompt") if isinstance(soul.get("prompt"), dict) else {}
+        sys_text = prompt_cfg.get("system_prompt")
+        if isinstance(sys_text, str) and sys_text.strip():
+            warnings.append(
+                f"agent_packages.{pkg_ref} has an inline system_prompt instead of @file: (run 'difycult eval extract')"
+            )
+
+    wired_skill_dirs: set[str] = set()
+    _lint_agent_package_skills(
+        workflow_dir,
+        pkg_ref,
+        pkg,
+        errors,
+        warnings,
+        wired_skill_dirs=wired_skill_dirs,
+    )
+    _check_orphan_skills(workflow_dir, wired_skill_dirs, warnings)
+
+
 def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str], List[str]]:
     """Run static lint checks on a workflow directory and return (errors, warnings)."""
     errors: List[str] = []
@@ -317,6 +525,12 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
 
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
+
+    if is_roster_agent_dsl(dsl):
+        _lint_roster_agent_dsl(workflow_dir, dsl, errors, warnings)
+        if strict:
+            errors, warnings = errors + warnings, []
+        return errors, warnings
 
     raw_mode = (dsl.get("app") or {}).get("mode")
     try:
@@ -453,6 +667,10 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 )
         return dp_info, compiled_data
 
+    agent_packages = dsl.get("agent_packages") if isinstance(dsl.get("agent_packages"), dict) else {}
+    linted_pkg_refs: set[str] = set()
+    wired_skill_dirs: set[str] = set()
+
     for nid, n in by_id.items():
         data = n.get("data", {})
         for path, k, v in _walk(data):
@@ -492,6 +710,92 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
             continue
 
         if t == "agent":
+            if is_dify_agent_v2_node(data):
+                binding = data.get("agent_binding") if isinstance(data.get("agent_binding"), dict) else {}
+                pkg_ref = binding.get("package_ref")
+                pkg: Optional[dict] = None
+                if isinstance(pkg_ref, str) and pkg_ref:
+                    if pkg_ref not in agent_packages:
+                        errors.append(f"{label(nid)} references missing agent_packages['{pkg_ref}']")
+                    else:
+                        pkg = agent_packages.get(pkg_ref) if isinstance(agent_packages.get(pkg_ref), dict) else None
+                        if pkg_ref not in linted_pkg_refs:
+                            linted_pkg_refs.add(pkg_ref)
+                            _lint_agent_package_skills(
+                                workflow_dir,
+                                pkg_ref,
+                                agent_packages.get(pkg_ref),
+                                errors,
+                                warnings,
+                                wired_skill_dirs=wired_skill_dirs,
+                            )
+
+                sys_ref = roster_agent_prompt_ref(pkg) if pkg else None
+                job_ref = agent_v2_job_prompt_ref(data)
+                try:
+                    check_agent_v2_prompt_links(data, pkg)
+                except AgentPromptLinkError as exc:
+                    errors.append(f"{label(nid)} {exc}")
+                    continue
+
+                resolved_msgs: list[tuple[str, str]] = []
+                merged_dify_inputs: dict[str, str] = {}
+                seen_refs: set[str] = set()
+                for ref_path in (sys_ref, job_ref):
+                    if not ref_path or ref_path in seen_refs:
+                        continue
+                    seen_refs.add(ref_path)
+                    pkg_copy = copy.deepcopy(pkg)
+                    checked = check_dotprompt(
+                        nid,
+                        data,
+                        ref_path,
+                        lambda p, d, info=None, _pkg=pkg_copy: compile_dotprompt_into_agent_v2_node(
+                            p, d, _pkg, info=info
+                        ),
+                        allow_context=False,
+                    )
+                    if checked is not None:
+                        dp_info, compiled_data = checked
+                        merged_dify_inputs.update(dp_info.get("dify_inputs") or {})
+                        if isinstance(pkg_copy, dict):
+                            sys_compiled = ((pkg_copy.get("soul") or {}).get("prompt") or {}).get("system_prompt")
+                            if isinstance(sys_compiled, str) and sys_compiled.startswith("@file:"):
+                                if sys_ref == ref_path:
+                                    errors.append(
+                                        f"{label(nid)} ({ref_path}): compiled agent_packages.{pkg_ref} "
+                                        f"system_prompt still contains unresolved placeholder '{sys_compiled}'"
+                                    )
+                            elif isinstance(sys_compiled, str):
+                                resolved_msgs.append(("system", sys_compiled))
+                        wf_compiled = ((compiled_data.get("agent_job") or {}) if isinstance(compiled_data, dict) else {}).get("workflow_prompt")
+                        if isinstance(wf_compiled, str) and wf_compiled.startswith("@file:"):
+                            if job_ref == ref_path:
+                                errors.append(
+                                    f"{label(nid)} ({ref_path}): compiled agent_job.workflow_prompt "
+                                    f"still contains unresolved placeholder '{wf_compiled}'"
+                                )
+                        elif isinstance(wf_compiled, str):
+                            resolved_msgs.append(("user", wf_compiled))
+
+                if resolved_msgs:
+                    _check_code_prompt_generation(
+                        nid,
+                        label,
+                        by_id,
+                        resolved_msgs,
+                        errors,
+                        dify_inputs=merged_dify_inputs,
+                    )
+                else:
+                    job = data.get("agent_job") if isinstance(data.get("agent_job"), dict) else {}
+                    wf_prompt = job.get("workflow_prompt")
+                    if isinstance(wf_prompt, str) and wf_prompt.strip() and not wf_prompt.startswith("@file:"):
+                        warnings.append(
+                            f"{label(nid)} has an inline Agent V2 workflow_prompt instead of @file: (run 'difycult eval extract')"
+                        )
+                continue
+
             rel = agent_prompt_ref(data)
             try:
                 check_agent_prompt_links(data)
@@ -621,6 +925,18 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
                 errors.append(f"{label(nid)} {os.path.basename(py_path)}:{lineno} return lacks declared outputs {sorted(missing)}")
             if extra:
                 warnings.append(f"{label(nid)} {os.path.basename(py_path)}:{lineno} returns undeclared keys {sorted(extra)}")
+
+    for pkg_ref, pkg in agent_packages.items():
+        if str(pkg_ref) not in linted_pkg_refs:
+            _lint_agent_package_skills(
+                workflow_dir,
+                str(pkg_ref),
+                pkg,
+                errors,
+                warnings,
+                wired_skill_dirs=wired_skill_dirs,
+            )
+    _check_orphan_skills(workflow_dir, wired_skill_dirs, warnings)
 
     if is_chatflow and not any(
         (n.get("data") or {}).get("type") == "answer" for n in nodes if isinstance(n, dict)

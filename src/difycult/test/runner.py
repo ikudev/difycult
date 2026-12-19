@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from difycult.core.config import is_model_config_dsl, load_workflow_env, require_workflow_dir
+from difycult.core.config import is_model_config_dsl, is_roster_agent_dsl, load_workflow_env, require_workflow_dir
 
 
 def find_template_file(wf_dir: str) -> str:
@@ -174,8 +174,8 @@ def run_unit_tests(
                 if os.path.isfile(cand):
                     with open(cand, encoding="utf-8") as f:
                         dsl = yaml.safe_load(f) or {}
-                    if is_model_config_dsl(dsl):
-                        print("[test] No Code nodes in model_config app; skipping unit tests.")
+                    if is_model_config_dsl(dsl) or is_roster_agent_dsl(dsl):
+                        print("[test] No Code nodes in app; skipping unit tests.")
                         return 0
                     break
         raise FileNotFoundError(f"Unit tests directory not found: {tests_dir}")
@@ -202,6 +202,18 @@ def run_unit_tests(
         if os.path.isfile(custom_runner):
             cmd = [sys.executable, custom_runner] + (extra_args or [])
         else:
+            has_test_files = any(
+                fname.startswith("test_") and fname.endswith(".py")
+                for fname in os.listdir(tests_dir)
+            )
+            if not has_test_files:
+                try:
+                    code_nodes = inspect_code_nodes(wf_dir)
+                except Exception:
+                    code_nodes = []
+                if not code_nodes:
+                    print("[test] No Code nodes in workflow; skipping unit tests.")
+                    return 0
             cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-t", "."] + (
                 extra_args or []
             )

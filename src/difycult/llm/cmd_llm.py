@@ -33,12 +33,18 @@ def cmd_llm_status(
         nodes = inspect_llm_nodes(workflow_dir=wf_dir)
         payload = {
             "workflow_dir": wf_dir,
-            "llm_node_count": sum(1 for n in nodes if n.get("source_kind") != "agent_node"),
-            "agent_node_count": sum(1 for n in nodes if n.get("source_kind") == "agent_node"),
+            "llm_node_count": sum(
+                1 for n in nodes if n.get("source_kind") not in ("agent_node", "agent_v2_node", "roster_agent")
+            ),
+            "agent_node_count": sum(
+                1 for n in nodes if n.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent")
+            ),
             "nodes": [
                 {
                     "node_id": n["node_id"],
-                    "kind": "agent" if n.get("source_kind") == "agent_node" else "llm",
+                    "kind": "agent"
+                    if n.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent")
+                    else "llm",
                     "title": n["title"],
                     "slug": n["slug"],
                     "prompt_format": n.get("prompt_format"),
@@ -53,8 +59,11 @@ def cmd_llm_status(
                     "eval_status": n["eval_status"],
                     "eval_case_count": n["eval_case_count"],
                     **(
-                        {"tools": [t["name"] for t in n.get("tools") or []]}
-                        if n.get("source_kind") == "agent_node"
+                        {
+                            "tools": [t["name"] for t in n.get("tools") or []],
+                            **({"skills": [s["name"] for s in n.get("skills") or []]} if n.get("skills") else {}),
+                        }
+                        if n.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent")
                         else {}
                     ),
                 }
@@ -72,9 +81,10 @@ def cmd_llm_status(
         typer.echo(f"LLM/Agent nodes: {len(nodes)} total")
         for n in payload["nodes"]:
             tools_note = f", tools={n['tools']}" if "tools" in n else ""
+            skills_note = f", skills={n['skills']}" if "skills" in n else ""
             typer.echo(
                 f"  [{n['kind']:5} | {n['prompt_status']:9} | eval:{n['eval_status']:7}] "
-                f"{n['title']} (slug={n['slug']}, id={n['node_id']}, inputs={n['input_vars']}{tools_note})"
+                f"{n['title']} (slug={n['slug']}, id={n['node_id']}, inputs={n['input_vars']}{tools_note}{skills_note})"
             )
         return 0
 

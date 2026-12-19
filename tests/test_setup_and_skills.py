@@ -30,6 +30,7 @@ EXPECTED_SKILLS = [
     "difycult-local-env",
     "difycult-prompt",
     "difycult-scaffold",
+    "difycult-skill",
     "difycult-test",
     "difycult-workflow",
 ]

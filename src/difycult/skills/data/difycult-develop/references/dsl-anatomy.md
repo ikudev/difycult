@@ -21,6 +21,18 @@ model_config:
   pre_prompt: "@file:prompts/pre_prompt.prompt"
   user_input_form: [{text-input: {variable: topic, label: topic, required: false, default: ""}}]
   agent_mode: {enabled: true, strategy: function_call, max_iteration: 5, tools: []}
+
+# Roster Agent apps (`agent`, `format: dify.roster-agent`)
+app:
+  mode: agent
+agent:
+  package_ref: agent_1
+agent_packages:
+  agent_1:
+    soul:
+      prompt: {system_prompt: "@file:prompts/agent.prompt"}
+      config_skills: [{name: sample-skill, file_kind: tool_file, file_id: "@dir:skills/sample-skill", is_missing: false}]
+    workspace_skills: []
 ```
 
 - **Node `id`**: a unique string, conventionally a 13-digit millisecond timestamp such as `'1733040000001'`. **Never change an existing id.** References point at ids, and `difycult scaffold unpack` maps node files by id.
@@ -75,7 +87,8 @@ Don't reformat the whole file or reorder keys: small diffs are reviewable. Ids a
 - `conversation.X` references missing from `workflow.conversation_variables` or used in non-chatflow `workflow` mode;
 - Chatflow/Workflow mode mismatches (`end` node or missing `answer` node in `advanced-chat`, or `answer` node in `workflow`);
 - `model_config` (`chat`, `agent-chat`, `completion`) mismatches: top-level `workflow` section alongside `model_config`, missing `model.provider`/`name`, duplicate/invalid `user_input_form` entries, `agent_mode.enabled` mismatch with `agent-chat` vs `chat`/`completion`, invalid `agent_mode.strategy` (`function_call`/`react`), incomplete `agent_mode.tools` entries, or `pre_prompt` variables not declared in `user_input_form` / `input.default` / `dify.inputs`;
-- missing `@file` target (`nodes/*.py` or `prompts/*.prompt`);
+- missing `@file` target (`nodes/*.py`, `prompts/*.prompt`, or `config_files`);
+- invalid `@dir:` Agent Skill (`SKILL.md` frontmatter `name`/`description`, missing referenced files, invalid `scripts/*.py`, or `template.yml` name mismatch);
 - invalid Dotprompt frontmatter/Handlebars, raw `{{#...#}}` in `.prompt` body, or unmapped `dify.inputs` / `{{@env.NAME}}` references in `prompts/*.prompt`;
 - Code nodes generating/passing prompt outputs (`prompt`, `system_prompt`, `user_prompt`, etc.), generating entire `system` messages, or acting as instructionless pass-throughs into LLM nodes;
 - `main()` arguments that differ from YAML `variables`;

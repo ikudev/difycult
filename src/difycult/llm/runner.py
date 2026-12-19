@@ -213,7 +213,7 @@ def run_llm_evals(
         dataset = Dataset[dict[str, Any], str, dict[str, Any]].from_file(
             eval_path, custom_evaluator_types=CUSTOM_EVALUATOR_TYPES
         )
-        is_agent = node_info.get("source_kind") == "agent_node"
+        is_agent = node_info.get("source_kind") in ("agent_node", "agent_v2_node", "roster_agent")
         fixture = (
             load_tools_fixture(os.path.join(wf_dir, tools_fixture_rel_path(node_info["slug"])))
             if is_agent
@@ -327,6 +327,10 @@ def run_llm_evals(
             }
             if is_agent:
                 record["tool_calls"] = (cr.attributes or {}).get("tool_calls")
+                if (cr.attributes or {}).get("activated_skills") is not None:
+                    record["activated_skills"] = (cr.attributes or {}).get("activated_skills")
+                if (cr.attributes or {}).get("skill_files_read") is not None:
+                    record["skill_files_read"] = (cr.attributes or {}).get("skill_files_read")
             all_case_records.append(record)
 
         for fail in report.failures:

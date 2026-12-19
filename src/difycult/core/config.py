@@ -8,8 +8,9 @@ _DIST_DIR: Optional[str] = None
 
 GRAPH_APP_MODES = ("workflow", "advanced-chat")
 MODEL_CONFIG_APP_MODES = ("chat", "agent-chat", "completion")
-CHAT_API_MODES = ("advanced-chat", "chat", "agent-chat")
-ALL_APP_MODES = ("workflow", "advanced-chat", "chat", "agent-chat", "completion")
+ROSTER_AGENT_APP_MODES = ("agent",)
+CHAT_API_MODES = ("advanced-chat", "chat", "agent-chat", "agent")
+ALL_APP_MODES = ("workflow", "advanced-chat", "chat", "agent-chat", "agent", "completion")
 
 
 def normalize_app_mode(mode: Optional[str]) -> str:
@@ -23,17 +24,42 @@ def normalize_app_mode(mode: Optional[str]) -> str:
         return "chat"
     if raw in ("agent", "agent-chat"):
         return "agent-chat"
+    if raw in ("agent-v2", "roster-agent"):
+        return "agent"
     if raw in ("completion", "text-generator"):
         return "completion"
     raise ValueError(
         f"Unsupported app mode '{mode}'. Choose 'workflow', 'chatflow' ('advanced-chat'), "
-        "'chatbot' ('chat'), 'agent' ('agent-chat'), or 'completion'."
+        "'chatbot' ('chat'), 'agent' ('agent-chat'), 'agent-v2' ('roster-agent'), or 'completion'."
+    )
+
+
+def is_roster_agent_dsl(dsl: object) -> bool:
+    """Return True if a parsed Dify DSL represents a Roster Agent (`app.mode: agent` with `agent_packages`)."""
+    if not isinstance(dsl, dict):
+        return False
+    mode = str((dsl.get("app") or {}).get("mode") or "").strip().lower()
+    if mode == "agent":
+        return isinstance(dsl.get("agent_packages"), dict) or isinstance(dsl.get("agent"), dict)
+    return False
+
+
+def is_dify_agent_v2_node(node_data: object) -> bool:
+    """Return True if ``node_data`` identifies a Dify Agent V2 workflow node (`version: '2'`, `agent_node_kind: 'dify_agent'`)."""
+    if not isinstance(node_data, dict):
+        return False
+    return (
+        node_data.get("type") == "agent"
+        and str(node_data.get("version") or "") == "2"
+        and node_data.get("agent_node_kind") == "dify_agent"
     )
 
 
 def is_model_config_dsl(dsl: object) -> bool:
     """Return True if a parsed Dify DSL represents a model_config app (chat, agent-chat, completion)."""
     if not isinstance(dsl, dict):
+        return False
+    if is_roster_agent_dsl(dsl):
         return False
     mode = str((dsl.get("app") or {}).get("mode") or "").strip().lower()
     if mode in MODEL_CONFIG_APP_MODES:

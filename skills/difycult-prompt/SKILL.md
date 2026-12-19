@@ -30,7 +30,7 @@ difycult eval extract -C <dir>            # extract inline or legacy .md prompts
 difycult eval extract -C <dir> --node <id_or_slug>
 ```
 
-`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts (`prompts/l<N>_<title>.prompt`) and Agent node instructions (`prompts/a<N>_<title>.prompt`) automatically. Run `difycult eval extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
+`difycult scaffold import`, `difycult scaffold unpack`, and `difycult sync pull` extract LLM prompts (`prompts/l<N>_<title>.prompt`), Agent node instructions (`prompts/a<N>_<title>.prompt`), and Roster Agent instructions (`prompts/agent.prompt`) automatically. Run `difycult eval extract` whenever adding `.prompt` files to an existing inline or legacy `@file:prompts/<slug>/<role>.md` workflow.
 
 ## 2. Generate a new `.prompt` file from scratch
 
@@ -46,6 +46,8 @@ When authoring a new LLM node in `template.yml` or `make_template.py` (or rewrit
 4. Wire into `template.yml` (`prompt_template: "@file:prompts/<slug>.prompt"`) or `make_template.py` (`g.llm(..., prompt_file="<slug>")`).
 
 **Agent nodes** (`type: agent`, e.g. `langgenius/agent` `function_calling`): the `.prompt` file holds the instruction as `{{role "system"}}` and the query (usually `{{query}}` with `dify.inputs.query: sys.query`) as `{{role "user"}}`. Link both `agent_parameters.instruction.value` and `agent_parameters.query.value` to `"@file:prompts/<slug>.prompt"`. Tools, `maximum_iterations`, and the strategy stay in `template.yml`; describe *when and how* to use each tool in the instruction. See `references/dotprompt-spec.md` §5.
+
+**Roster Agents & Agent V2 nodes** (`app.mode: agent` / `agent_node_kind: dify_agent`): `{{role "system"}}` compiles into `agent_packages[ref].soul.prompt.system_prompt`, and `{{role "user"}}` (Agent V2 nodes) compiles into `agent_job.workflow_prompt`. Keep global identity/guardrails in `prompts/*.prompt`, and move domain-specific multi-step procedures into **`difycult-skill`** (`skills/**/SKILL.md`). See `references/dotprompt-spec.md` §6.
 
 ## 3. Validate & compile (`lint` -> `build`)
 
