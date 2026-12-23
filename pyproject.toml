@@ -41,6 +41,12 @@ Changelog = "https://github.com/ikudev/difycult/releases"
 openai = ["pydantic-ai-slim[openai]"]
 google = ["pydantic-ai-slim[google]"]
 anthropic = ["pydantic-ai-slim[anthropic]"]
+# Markers keep Python 3.11 and 3.14+ resolvable: graphon supports only 3.12 and 3.13, and pip would
+# otherwise fall back to an unusable early release.
+graphon = [
+    "graphon>=0.9.0,<0.11; python_version >= '3.12' and python_version < '3.14'",
+    "jinja2>=3.1; python_version >= '3.12' and python_version < '3.14'",
+]
 all-llm = ["pydantic-ai-slim[openai,google,anthropic]"]
 
 [project.scripts]

@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 
 import yaml
 
@@ -405,7 +405,7 @@ def _short(v, n=200):
     return s if len(s) <= n else s[:n] + "..."
 
 
-def evaluate(case, finished, nodes):
+def evaluate(case, finished, nodes, local=False):
     expected = case.get("expected", {})
     failures = []
     want_status = expected.get("status", "succeeded")
@@ -428,12 +428,14 @@ def evaluate(case, finished, nodes):
     ran = {n.get("title"): n.get("status") for n in nodes}
     for title in case.get("expect_nodes", []):
         if title not in ran:
-            failures.append(f"node '{title}' did not run (is the deployed app the new version?)")
+            hint = "" if local else " (is the deployed app the new version?)"
+            failures.append(f"node '{title}' did not run{hint}")
         elif ran[title] != "succeeded":
             failures.append(f"node '{title}' status={ran[title]}")
     for title in case.get("expect_nodes_absent", []):
         if title in ran:
             failures.append(f"node '{title}' ran but should not have")
+    failures.extend(finished.get("mock_errors") or [])
     used_tools = set(finished.get("tools_used") or [])
     for tool_name in case.get("expect_tools", []):
         if tool_name not in used_tools:
@@ -485,6 +487,7 @@ def _normalize_chatflow_turns(case: dict) -> tuple[list[dict], bool]:
             turn_obj = {
                 "query": t["query"],
                 "inputs": merged_inputs,
+                "mocks": {**(case.get("mocks") or {}), **(t.get("mocks") or {})},
                 "files": t.get("files") if "files" in t else (case.get("files") if idx == 0 else None),
                 "expected": t.get("expected") if "expected" in t else (case.get("expected", {}) if idx == last_idx else {}),
                 "expect_nodes": t.get("expect_nodes") if "expect_nodes" in t else (case.get("expect_nodes", []) if idx == last_idx else []),
@@ -513,6 +516,7 @@ def _normalize_chatflow_turns(case: dict) -> tuple[list[dict], bool]:
         {
             "query": case["query"],
             "inputs": dict(base_inputs),
+            "mocks": dict(case.get("mocks") or {}),
             "files": case.get("files"),
             "expected": case.get("expected", {}),
             "expect_nodes": case.get("expect_nodes", []),
@@ -523,8 +527,16 @@ def _normalize_chatflow_turns(case: dict) -> tuple[list[dict], bool]:
     ], False
 
 
-def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
-    """Execute e2e/testcases.json for `workflow_dir` against Dify Workflow or Chatflow API."""
+def run_e2e(
+    workflow_dir: str,
+    argv: Optional[List[str]] = None,
+    local_backend: Optional[Callable[[str], Any]] = None,
+) -> int:
+    """Execute e2e/testcases.json for `workflow_dir` against Dify Workflow or Chatflow API.
+
+    `local_backend` builds an in-process replacement for the API from the workflow directory
+    (`difycult.eval.local_runner.LocalBackend`). It is passed in so core stays free of its imports.
+    """
     workflow_dir = os.path.abspath(workflow_dir)
     e2e_dir = os.path.join(workflow_dir, "e2e")
     input_dir = os.path.join(e2e_dir, "input")
@@ -594,7 +606,19 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
         if val:
             api_key = val
             break
-    if not api_key and not args.dry_run:
+    local = None
+    if local_backend is not None:
+        try:
+            local = local_backend(workflow_dir)
+        except (OSError, ValueError) as e:
+            print(f"[ERROR] {e}")
+            return 2
+        base_url = local.label
+        if local.http_nodes and not args.dry_run:
+            print(f"[WARN] HTTP Request nodes send real requests: {', '.join(local.http_nodes)}")
+    suite_mocks = suite.get("mocks") or {}
+
+    if local is None and not api_key and not args.dry_run:
         print(
             "[ERROR] App API key is not set (checked "
             f"{', '.join(dict.fromkeys(candidate_keys))} in .env / shell)"
@@ -606,8 +630,14 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
         os.makedirs(run_dir, exist_ok=True)
 
     results = []
+    skipped = []
     for case in cases:
         cid = case["case_id"]
+        skip_reason = local.skip_reason(case) if local else None
+        if skip_reason:
+            skipped.append({"case_id": cid, "reason": skip_reason})
+            print(f"[SKIP] {cid}: {skip_reason}")
+            continue
         started = time.time()
         record = {"case_id": cid, "description": case.get("description", "")}
         try:
@@ -657,16 +687,26 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                 last_finished: dict = {}
 
                 for idx, (turn, t_inputs, t_files) in enumerate(prepared_turns, 1):
-                    ret_conv_id, msg_id, run_id, finished, nodes = run_chat_turn(
-                        base_url,
-                        api_key,
-                        turn["query"],
-                        t_inputs,
-                        args.user,
-                        args.timeout,
-                        conversation_id=conv_id,
-                        files=t_files,
-                    )
+                    if local:
+                        ret_conv_id, msg_id, run_id, finished, nodes = local.run_chat_turn(
+                            turn["query"],
+                            t_inputs,
+                            {**suite_mocks, **turn["mocks"]},
+                            args.user,
+                            args.timeout,
+                            conversation_id=conv_id,
+                        )
+                    else:
+                        ret_conv_id, msg_id, run_id, finished, nodes = run_chat_turn(
+                            base_url,
+                            api_key,
+                            turn["query"],
+                            t_inputs,
+                            args.user,
+                            args.timeout,
+                            conversation_id=conv_id,
+                            files=t_files,
+                        )
                     if ret_conv_id:
                         conv_id = ret_conv_id
                     last_msg_id = msg_id
@@ -675,7 +715,7 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                     if isinstance(finished.get("elapsed_time"), (int, float)):
                         total_elapsed += float(finished["elapsed_time"])
 
-                    t_failures = evaluate(turn, finished, nodes)
+                    t_failures = evaluate(turn, finished, nodes, local=local is not None)
                     if is_multi_turn:
                         all_failures.extend(f"[turn {idx}] {msg}" for msg in t_failures)
                     else:
@@ -796,8 +836,12 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
                     print(f"[DRY ] {cid}: inputs OK ({', '.join(inputs) or 'none'})")
                     results.append({**record, "passed": True, "dry_run": True})
                     continue
-                run_id, finished, nodes = run_workflow(base_url, api_key, inputs, args.user, args.timeout)
-                failures = evaluate(case, finished, nodes)
+                if local:
+                    case_mocks = {**suite_mocks, **(case.get("mocks") or {})}
+                    run_id, finished, nodes = local.run_workflow(inputs, case_mocks, args.user, args.timeout)
+                else:
+                    run_id, finished, nodes = run_workflow(base_url, api_key, inputs, args.user, args.timeout)
+                failures = evaluate(case, finished, nodes, local=local is not None)
                 record.update(
                     passed=not failures,
                     failures=failures,
@@ -823,7 +867,8 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
             print(f"       - {msg}")
 
     passed = sum(r["passed"] for r in results)
-    print(f"\n{passed}/{len(results)} passed" + ("" if args.dry_run else f"  ->  {run_dir}"))
+    skipped_note = f", {len(skipped)} skipped" if skipped else ""
+    print(f"\n{passed}/{len(results)} passed{skipped_note}" + ("" if args.dry_run else f"  ->  {run_dir}"))
     if not args.dry_run:
         report = {
             "workflow": suite.get("workflow"),
@@ -834,6 +879,12 @@ def run_e2e(workflow_dir: str, argv: Optional[List[str]] = None) -> int:
             "total": len(results),
             "results": results,
         }
+        if local:
+            report["runner"] = "local"
+            report["skipped"] = skipped
         with open(os.path.join(run_dir, "report.json"), "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2, default=str)
+    if not results:
+        print("[ERROR] every selected case was skipped")
+        return 2
     return 0 if passed == len(results) else 1

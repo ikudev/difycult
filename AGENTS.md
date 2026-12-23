@@ -71,6 +71,7 @@ src/difycult/
   eval/
     __init__.py
     runner.py               `run_e2e_tests` and `compare_reports`
+    local_runner.py         In-process graphon backend with mocked LLM replies (`e2e run --local`)
     generator.py            Starter E2E case and fixture generator (`e2e generate`)
     analyzer.py             E2E failure clustering and root-cause triage (`e2e analyze`)
     cmd_eval.py             `difycult e2e` (`generate`, `validate`, `run`, `analyze`, `compare`)
@@ -115,11 +116,11 @@ package.json                npm / `npx skills` metadata for distributing `skills
 ```bash
 uv sync
 uv run difycult --version
-uv run python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v   # add `uv sync --extra graphon` first to include the `--local` tests
 uv build --out-dir /tmp/difycult-dist
 ```
 
-Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, `dotpromptz>=1.0.1`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`). Keep `src/difycult/core/` free of Typer/Rich/dotpromptz/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
+Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, `dotpromptz>=1.0.1`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`, and `graphon` for `e2e run --local`). Import graphon only in `src/difycult/eval/local_runner.py`, and import that module only for a local run. Keep `src/difycult/core/` free of Typer/Rich/dotpromptz/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
 
 ## Releasing
 
@@ -139,4 +140,4 @@ PyPI never accepts the same version twice, so fix a bad release with a new versi
 - **Test CLI behavior in isolated temp directories** (via `tempfile.TemporaryDirectory`) so tests never rely on or pollute the repository root.
 - **Validate both `uv run` (editable) and built wheel installs** when changing packaging, path resolution, bundled skills, or CLI commands.
 - **Preserve `.env` precedence**: existing shell environment > `<workflow_dir>/.env` > CWD `.env`.
-- **Ask the user before running** live Dify or LLM quota operations (`deploy` without `--dry-run`, `sync upload`, `sync pull`, `sync download`, live `e2e run`, or live `eval run`).
+- **Ask the user before running** live Dify or LLM quota operations (`deploy` without `--dry-run`, `sync upload`, `sync pull`, `sync download`, live `e2e run` without `--local`, or live `eval run`).

@@ -3,7 +3,8 @@ name: difycult-eval-workflow
 description: >
   Design test specifications (e2e/test_spec.md), generate workflow E2E test cases
   and scrubbed input fixtures (difycult e2e generate), validate offline
-  (difycult e2e validate), run evaluations against the live Dify
+  (difycult e2e validate), run locally without Dify using mocked LLM replies
+  (difycult e2e run --local), run evaluations against the live Dify
   Workflow API (difycult e2e run), analyze failures and drive the fix
   loop (difycult e2e analyze), compare runs (difycult e2e
   compare), and compile test reports.
@@ -58,6 +59,20 @@ Validate locally (zero API calls, no key needed):
 difycult e2e validate -C <dir>
 ```
 
+### Run locally without Dify (`--local`)
+
+When `difycult[graphon]` is installed, use `--local` after each edit to check wiring, branching, Code nodes, and templates. It runs `template.yml` in-process, so nothing needs to be deployed and no LLM quota is spent:
+
+```bash
+difycult e2e run -C <dir> --local
+```
+
+- Every LLM, question classifier, and parameter extractor node that runs needs a reply under `"mocks"` (`references/dataset-schema.md`). Mocks are ignored by live runs.
+- Agent, tool, knowledge retrieval, document extractor, and human input nodes are not supported: the command stops and names them. Cases with file inputs are skipped.
+- HTTP Request nodes send **real** requests. Ask the user first if the workflow has any that change data.
+- A local pass does not test prompts or models, and Dify may run a different engine version. Still finish with a live run.
+- If the extra is missing, ask the user before installing it (about 600 MB, Python 3.12 or 3.13): `uv tool install --python 3.13 "difycult[graphon]"`.
+
 ## 3. Run, analyze, and fix
 
 Check `difycult info -C <dir>` to verify `Workflow API: ready` (`DIFY_BASE_URL` and `DIFY_WORKFLOW_API_KEY` in `.env`). If `Workflow API` is not configured, you can either ask the user for those keys, invoke `difycult-local-env` to spin up a local Docker Dify sandbox (with local LLM/mock and automatic `.env` wiring), or invoke `difycult-deploy` (`manual-studio-handoff.md`) to walk them through manual Studio **Run** tests.
@@ -69,7 +84,7 @@ difycult e2e run -C <dir> --case N-01
 difycult e2e run -C <dir>               # full suite (ask first if large)
 ```
 
-Options forwarded to the runner: `--case <id>` (repeatable), `--timeout <s>` (default 600), `--testcases <path>`, `--user <id>`, `--dry-run`. Exit codes: `0` all passed, `1` failed case, `2` setup error.
+Options forwarded to the runner: `--case <id>` (repeatable), `--timeout <s>` (default 600), `--testcases <path>`, `--user <id>`, `--dry-run`, `--local`. Exit codes: `0` all passed, `1` failed case, `2` setup error.
 
 Analyze the latest (or specified) run automatically, cluster failures, and work the fix loop (`references/analyze-and-fix.md`):
 
@@ -78,7 +93,7 @@ difycult e2e analyze -C <dir>           # cluster latest e2e/output/run_* failur
 difycult e2e analyze -C <dir> --json    # machine-readable clusters + first_failing_node
 ```
 
-1. Triage each cluster (`stale_published_app`, `node_error`, `tool_assertion_mismatch`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
+1. Triage each cluster (`mock_reply_error` (local only), `stale_published_app`, `node_error`, `tool_assertion_mismatch`, `branch_mismatch`, `output_assertion_mismatch`, `runner_or_api_error`).
 2. For prompt or `tool_assertion_mismatch` failures on LLM/`model_config` apps, refine `prompts/<slug>.prompt` (`prompts/pre_prompt.prompt`) and test via `difycult eval run` (`difycult-eval-llm`). For Code/DSL fixes: add a unit regression test from `first_failing_node.inputs` (`difycult-test`), fix (`difycult-develop`), pass `difycult check --strict`, deploy & Publish (`difycult-deploy` — guiding the user manually if Console API is unconfigured), then rerun `--case`.
 3. If `stale_published_app` appears, do not debug local code — hand off to `difycult-deploy` to upload/import and **Publish** in Studio.
 4. Compare baseline vs candidate runs for regressions and fixes:

@@ -67,6 +67,9 @@ uv tool install difycult
 # Add an LLM provider for `difycult eval run` (openai, google, anthropic, or all-llm)
 uv tool install "difycult[openai]"
 
+# Add the graphon engine for `difycult e2e run --local` (Python 3.12 or 3.13, about 600 MB)
+uv tool install --python 3.13 "difycult[graphon]"
+
 # Or install the unreleased version from GitHub
 uv tool install git+https://github.com/ikudev/difycult.git
 
@@ -191,7 +194,7 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`check`**                   | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                           | Run **`test` -> `lint` -> `build`** in sequence.                                                     |
 | **`e2e generate`**            | E2E (WF)    | `difycult e2e generate [--out <path>] [--merge] [--force] [--dry-run]`                              | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.           |
 | **`e2e validate`**            | E2E (WF)    | `difycult e2e validate [--testcases <path>] [--case <id>]`                                          | Validate `e2e/testcases.json` and local input files offline without calling Dify.                    |
-| **`e2e run`**                 | E2E (WF)    | `difycult e2e run [--case <id>] [--dry-run] [--timeout <s>]`                                        | Run end-to-end workflow test cases against the Dify Workflow API and write to `e2e/output/`.         |
+| **`e2e run`**                 | E2E (WF)    | `difycult e2e run [--local] [--case <id>] [--dry-run] [--timeout <s>]`                              | Run end-to-end workflow test cases against the Dify Workflow API, or in-process with `--local`, and write to `e2e/output/`. |
 | **`e2e analyze`**             | E2E (WF)    | `difycult e2e analyze [<report_or_run_dir>] [--json]`                                               | Analyze a workflow E2E run report, cluster failures by root cause, and surface failing nodes.        |
 | **`e2e compare`**             | E2E (WF)    | `difycult e2e compare <baseline.json> <candidate.json> [--json]`                                    | Compare two workflow E2E `report.json` files for regressions, fixes, and pass-rate delta.            |
 | **`sync pull`**       | Sync        | `difycult sync pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]`  | Download DSL or `.ifpkg` from Dify Console API and unpack into the workflow directory.                     |
@@ -244,14 +247,17 @@ difycult check --strict
 difycult e2e generate
 difycult e2e validate
 
-# 2. Run targeted E2E cases against the published Dify app and analyze any failures
+# 2. Check wiring, branching, and Code nodes without Dify (mocked LLM replies, needs difycult[graphon])
+difycult e2e run --local
+
+# 3. Run targeted E2E cases against the published Dify app and analyze any failures
 difycult e2e run --case N-01
 difycult e2e analyze
 
-# 3. Compare two E2E runs
+# 4. Compare two E2E runs
 difycult e2e compare e2e/output/run_a/report.json e2e/output/run_b/report.json
 
-# 4. Run preflight locally, then deploy to Dify
+# 5. Run preflight locally, then deploy to Dify
 difycult deploy --dry-run
 difycult deploy
 ```
