@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -314,6 +315,37 @@ class TestE2ELocal(LocalRunMixin, unittest.TestCase):
         self._write("e2e/run_e2e.py", "raise SystemExit(7)\n")
         code, out = self._run(_branching(), [{"case_id": "A", "inputs": {"text": "x"}}])
         self.assertEqual(code, 0, out)
+
+    def test_non_ascii_text_survives_code_and_templates(self):
+        text = "\u6771\u4eac \u2603 \U0001f600"
+        case = {"case_id": "JA", "inputs": {"text": text}, "expected": {"outputs": {"result": f"3 words: {text} from-env"}}}
+        code, out = self._run(_branching(), [case])
+        self.assertEqual(code, 0, out)
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_javascript_code_node(self):
+        g = Graph("1")
+        start = g.add(1, {"type": "start", "title": "Start", "variables": [_var()]}, 0, 0)
+        code = g.add(
+            2,
+            {
+                "type": "code",
+                "title": "JS",
+                "code_language": "javascript",
+                "code": "function main({text}) {\n  return {out: text + '\u6771', size: text.length}\n}\n",
+                "variables": [{"variable": "text", "value_selector": [start, "text"], "value_type": "string"}],
+                "outputs": {"out": {"type": "string", "children": None}, "size": {"type": "number", "children": None}},
+            },
+            0,
+            0,
+        )
+        outputs = [{"variable": k, "value_selector": [code, k], "value_type": t} for k, t in (("out", "string"), ("size", "number"))]
+        end = g.add(3, {"type": "end", "title": "End", "outputs": outputs}, 0, 0)
+        g.connect(start, code)
+        g.connect(code, end)
+        case = {"case_id": "JS", "inputs": {"text": "\u4eac"}, "expected": {"outputs": {"out": "\u4eac\u6771", "size": 1}}}
+        code_, out = self._run(_dsl(g), [case])
+        self.assertEqual(code_, 0, out)
 
     def test_timeout_stops_a_hanging_code_node(self):
         self._write("nodes/classify.py", "def main(text: str) -> dict:\n    while True:\n        pass\n")
