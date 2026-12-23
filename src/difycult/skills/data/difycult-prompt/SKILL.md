@@ -10,7 +10,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.4.1"
+  version: "0.5.0"
   requires:
     bins:
       - difycult
