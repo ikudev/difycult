@@ -1,6 +1,6 @@
 {
   "name": "difycult",
-  "version": "0.3.2",
+  "version": "0.3.5",
   "description": "The Agent CLI for Dify workflows — scaffold, develop, test, lint, evaluate, and sync Dify workflows as code.",
   "author": { "name": "difycult" },
   "homepage": "https://github.com/ikudev/difycult",

@@ -1,6 +1,6 @@
 {
   "name": "difycult",
-  "version": "0.3.2",
+  "version": "0.3.5",
   "description": "Agent skills for difycult — the Agent CLI for Dify workflows",
   "files": [
     "skills",
