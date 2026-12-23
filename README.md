@@ -34,7 +34,7 @@ Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/) (plus Node.js/`npx`
 
 ```bash
 # Install CLI and skills globally (falls back to bundled skills if npx is absent)
-uvx --from git+https://github.com/ikudev/difycult.git difycult setup
+uvx difycult setup
 ```
 
 Or install via the shell / PowerShell installers:
@@ -61,7 +61,13 @@ irm https://raw.githubusercontent.com/ikudev/difycult/main/install.ps1 | iex
 ### Manual Install
 
 ```bash
-# Install CLI globally from GitHub (isolated via uv)
+# Install the CLI globally from PyPI (isolated via uv; `pipx install difycult` also works)
+uv tool install difycult
+
+# Add an LLM provider for `difycult eval run` (openai, google, anthropic, or all-llm)
+uv tool install "difycult[openai]"
+
+# Or install the unreleased version from GitHub
 uv tool install git+https://github.com/ikudev/difycult.git
 
 # Or install only the agent skills

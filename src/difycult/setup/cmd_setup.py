@@ -12,7 +12,7 @@ from difycult._cli_helpers import run_guarded
 from difycult.setup._antigravity import link_skills_for_antigravity
 from difycult.skills._bundle import get_bundled_skills_dir, is_skill_dir
 
-DEFAULT_REPO_URL = "https://github.com/ikudev/difycult.git"
+PYPI_PACKAGE = "difycult"
 DEFAULT_SKILLS_SOURCE = "ikudev/difycult"
 
 
@@ -57,13 +57,13 @@ def _run_npx(args: list[str]) -> subprocess.CompletedProcess[str]:
 def _install_cli(*, dev: bool) -> bool:
     uv_bin = shutil.which("uv")
     if not uv_bin:
-        typer.echo("  [WARN] 'uv' not found; install manually with: uv tool install git+" + DEFAULT_REPO_URL)
+        typer.echo("  [WARN] 'uv' not found; install manually with: uv tool install " + PYPI_PACKAGE)
         return False
 
     if dev:
         cmd = [uv_bin, "tool", "install", "--upgrade", "--editable", str(Path.cwd())]
     else:
-        cmd = [uv_bin, "tool", "install", "--upgrade", f"git+{DEFAULT_REPO_URL}"]
+        cmd = [uv_bin, "tool", "install", "--upgrade", PYPI_PACKAGE]
 
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -71,7 +71,7 @@ def _install_cli(*, dev: bool) -> bool:
         if res.stderr.strip():
             for line in res.stderr.strip().splitlines():
                 typer.echo(f"    {line}")
-        typer.echo(f"  Install manually: uv tool install git+{DEFAULT_REPO_URL}")
+        typer.echo(f"  Install manually: uv tool install {PYPI_PACKAGE}")
         return False
 
     for line in res.stdout.strip().splitlines():

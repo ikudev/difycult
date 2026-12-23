@@ -57,7 +57,7 @@ Replace placeholder `"Sample <var>"` inputs with realistic synthetic inputs cove
 `pydantic-evals` and `dotpromptz` ship with `difycult`; install model provider SDKs via extras if needed:
 
 ```bash
-uv tool install "difycult[openai] @ git+https://github.com/ikudev/difycult.git"
+uv tool install "difycult[openai]"
 # or google / anthropic / all-llm
 ```
 

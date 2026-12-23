@@ -103,6 +103,7 @@ tests/                      CLI & library unittest suite
 plugin.json                 Agent Plugin manifest
 .claude-plugin/plugin.json  Claude Code plugin manifest
 gemini-extension.json       Gemini CLI extension manifest
+.github/workflows/publish.yml  PyPI release workflow (runs when a GitHub Release is published)
 .python-version             Pinned Python version for uv
 pyproject.toml              Python package config (`src` layout, `uv_build`, console script `difycult`)
 uv.lock                     Locked dependency graph managed by uv
@@ -119,6 +120,15 @@ uv build --out-dir /tmp/difycult-dist
 ```
 
 Runtime dependencies are `pyyaml>=6.0`, `typer>=0.12.0`, `dotpromptz>=1.0.1`, and `pydantic-evals>=1.0.0` (with optional provider extras `openai`, `google`, `anthropic`, `all-llm`). Keep `src/difycult/core/` free of Typer/Rich/dotpromptz/pydantic-evals imports (stdlib + PyYAML only) so core modules and optional `make_template.py` generator scripts remain lightweight. Generated workflow directories themselves have no runtime dependency on `difycult`.
+
+## Releasing
+
+Publishing a GitHub Release runs `.github/workflows/publish.yml`, which tests, builds, and uploads the package to PyPI through Trusted Publishing (no API token).
+
+1. Bump every synchronized version (see Conventions), run `uv lock`, and merge to `main`.
+2. Create a GitHub Release from `main` tagged `v<version>`. The workflow fails before uploading if the tag and package version differ.
+
+PyPI never accepts the same version twice, so fix a bad release with a new version.
 
 ## Conventions
 

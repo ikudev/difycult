@@ -304,7 +304,7 @@ def _live_toolsets(servers: List[Dict[str, Any]]) -> List[Any]:
     except ImportError as exc:
         raise RuntimeError(
             "--live-tools needs the MCP client: add 'pydantic-ai-slim[mcp]' to the difycult environment "
-            "(e.g. reinstall with `uv tool install --with 'pydantic-ai-slim[mcp]' <difycult source>`)."
+            "(e.g. reinstall with `uv tool install --with 'pydantic-ai-slim[mcp]' difycult`)."
         ) from exc
 
     toolsets: List[Any] = []

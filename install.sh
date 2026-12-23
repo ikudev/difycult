@@ -3,6 +3,7 @@ set -eu
 
 REPO_SLUG="ikudev/difycult"
 REPO_URL="https://github.com/ikudev/difycult.git"
+PYPI_PACKAGE="difycult"
 
 CLI_ONLY=0
 SKILLS_ONLY=0
@@ -23,8 +24,8 @@ Usage:
 Options:
   --cli-only             Install only the difycult CLI (skip agent skills)
   --skills-only          Install only agent skills (skip difycult CLI)
-  --version <ref>        Pin a git tag, branch, or commit (e.g. v0.1.0)
-  --from-source <spec>   Override package spec for `uv tool install` (e.g. ., wheel path, or PyPI name)
+  --version <ref>        Install from a git tag, branch, or commit instead of PyPI (e.g. v0.1.0)
+  --from-source <spec>   Override package spec for `uv tool install` (e.g. ., wheel path, or difycult==0.3.1)
   --agent <name>         Forward `--agent <name>` to `npx skills add` (repeatable)
   --skill <name>         Forward `--skill <name>` to `npx skills add` (repeatable)
   -y, --yes              Pass `-y` to `npx skills add` for non-interactive install
@@ -137,7 +138,7 @@ install_cli() {
     elif [ -n "$VERSION" ]; then
         PKG_SPEC="git+${REPO_URL}@${VERSION}"
     else
-        PKG_SPEC="git+${REPO_URL}"
+        PKG_SPEC="$PYPI_PACKAGE"
     fi
 
     echo "==> Installing difycult CLI from ${PKG_SPEC}..."
