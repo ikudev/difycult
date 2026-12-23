@@ -1,11 +1,11 @@
 """Composite command: run unit tests, lint template, build DSL, and upload to Dify Cloud."""
 import os
-from typing import Optional
+from typing import Iterable, Optional
 
 from difycult.core.config import get_workflow_name, load_workflow_env, require_workflow_dir
 from difycult.dev.build import build_dsl
 from difycult.dev.lint import run_lint
-from difycult.sync.upload import upload_dsl
+from difycult.sync.upload import empty_env_message, empty_env_variables, upload_dsl
 from difycult.test.runner import run_unit_tests
 
 
@@ -17,6 +17,7 @@ def deploy_workflow(
     dist_dir: Optional[str] = None,
     skip_lint: bool = False,
     dry_run: bool = False,
+    allow_empty: Iterable[str] = (),
 ) -> int:
     """Run tests, lint template (unless skipped), build DSL, and upload to Dify Cloud."""
     wf_dir = require_workflow_dir(workflow_dir)
@@ -49,6 +50,9 @@ def deploy_workflow(
 
     if dry_run:
         load_workflow_env(wf_dir)
+        empty = [n for n in empty_env_variables(built_file) if n not in set(allow_empty)]
+        if empty:
+            print(f"[WARN] A real deploy would stop here. {empty_env_message(empty)}")
         resolved_app = app_id or os.environ.get("DIFY_APP_ID", "").strip() or "from .env"
         print(
             f"[deploy] Dry run complete. Would upload {built_file} "
@@ -63,6 +67,7 @@ def deploy_workflow(
         app_id=app_id,
         workflow_dir=wf_dir,
         dist_dir=dist_dir,
+        allow_empty=allow_empty,
     )
     print(f"[SUCCESS] Successfully deployed '{wf_name}'.")
     return 0

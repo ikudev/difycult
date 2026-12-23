@@ -14,6 +14,7 @@ from difycult.core.config import (
     resolve_dist_dir,
 )
 from difycult.core.template_builder import build_roster_agent_dsl
+from difycult.dev.secrets import env_file_warnings
 from difycult.scaffold.unpack import (
     DEFAULT_GITIGNORE,
     NODES_INIT_CODE,
@@ -709,6 +710,8 @@ def create_workflow(
             )
         kind_label = "chatflow (advanced-chat)" if is_chatflow else "workflow"
 
+    for warning in env_file_warnings(workflow_dir):
+        print(f"[create] Warning: {warning}")
     print(f"[create] Initialized blank {kind_label} '{wf_name}' -> {workflow_dir}")
     return workflow_dir
 

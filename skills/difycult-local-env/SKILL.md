@@ -11,7 +11,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.4.0"
+  version: "0.5.0"
   requires:
     bins:
       - difycult
@@ -45,7 +45,7 @@ Check:
 - Install directory: `~/.difycult/local-dify` *(Recommended; ~5–10 GB Docker images, ~4–8 GB RAM)*
 - Local URL / port: `http://127.0.0.1:18080` *(localhost-only, avoids port 80/443)*
 - Local LLM backend: `Ollama (auto-detected)` or `local-llm-mock (zero-GPU, dummy key sk-local-dev)` *(Recommended default when Ollama is absent)*
-- Existing `.env` handling: back up any existing remote `.env` to `.env.remote.bak` before writing local credentials.
+- Existing `.env` handling: back up any existing remote `.env` to `.env.remote.bak` before writing local credentials, and add that file to `.gitignore` if Git doesn't ignore it yet.
 
 Wait for approval once, then run Stages 2–4 autonomously without stopping for manual UI steps.
 
@@ -71,7 +71,7 @@ Read `references/console-bootstrap.md` and `references/local-llm-setup.md`:
    - `POST /console/api/login` and extract `access_token` + `csrf_token` cookies (with JSON `data.access_token` fallback for older Dify versions).
    - Wire the local LLM provider (`local-llm-mock` or host Ollama) with dummy key `sk-local-dev` (see `references/local-llm-setup.md` for Dify 1.x plugin checks and optional localhost browser fallback if a marketplace provider plugin must be installed interactively).
    - Import `dist/<name>.yml` via `POST /console/api/apps/imports` (confirm `pending` status if returned), publish the workflow/chatflow (`POST /console/api/apps/{app_id}/workflows/publish`), and mint an app Service API key (`POST /console/api/apps/{app_id}/api-keys`).
-   - Back up any non-localhost `<workflow_dir>/.env` to `.env.remote.bak`, then upsert `DIFY_BASE_URL`, `DIFY_CONSOLE_API_URL`, `DIFY_CONSOLE_TOKEN`, `DIFY_CONSOLE_CSRF_TOKEN`, `DIFY_APP_ID`, and the app API key (`DIFY_WORKFLOW_API_KEY` or mode-appropriate key).
+   - Back up any non-localhost `<workflow_dir>/.env` to `.env.remote.bak` (ignored by Git, because it holds real keys), then upsert `DIFY_BASE_URL`, `DIFY_CONSOLE_API_URL`, `DIFY_CONSOLE_TOKEN`, `DIFY_CONSOLE_CSRF_TOKEN`, `DIFY_APP_ID`, and the app API key (`DIFY_WORKFLOW_API_KEY` or mode-appropriate key).
 
 ## 4. Verify & report
 

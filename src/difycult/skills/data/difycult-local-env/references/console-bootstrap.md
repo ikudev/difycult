@@ -215,6 +215,12 @@ def main() -> None:
         or _is_remote_url(existing_env.get("DIFY_CONSOLE_API_URL", ""))
     ):
         backup = wf_dir / ".env.remote.bak"
+        # The backup holds real keys, and a .gitignore that only lists `.env` does not cover it
+        gitignore = wf_dir / ".gitignore"
+        rules = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
+        if not {".env.*", ".env*", backup.name} & {line.strip() for line in rules.splitlines()}:
+            separator = "" if not rules or rules.endswith("\n") else "\n"
+            gitignore.write_text(f"{rules}{separator}{backup.name}\n", encoding="utf-8")
         if not backup.exists():
             shutil.copy2(env_path, backup)
             print(f"[bootstrap] Backed up existing remote .env -> {backup}")

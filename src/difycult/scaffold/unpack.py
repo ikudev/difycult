@@ -21,6 +21,7 @@ from difycult.core.package import (
     slugify_workflow_name,
 )
 from difycult.core.skill_package import unpack_skill_zip
+from difycult.dev.secrets import env_file_warnings
 from difycult.llm.dotprompt import (
     agent_parameter,
     agent_prompt_ref,
@@ -45,6 +46,7 @@ venv/
 
 # Secrets
 .env
+.env.*
 !.env.example
 
 # Compiled DSL / downloaded packages (may contain injected secrets)
@@ -810,6 +812,8 @@ def _unpack_dsl_dict(
     if not os.path.isfile(os.path.join(workflow_dir, ".env")):
         with open(os.path.join(workflow_dir, ".env"), "w", encoding="utf-8") as f:
             f.write(env_text)
+    for warning in env_file_warnings(workflow_dir):
+        print(f"[unpack] Warning: {warning}")
     if not os.path.isfile(os.path.join(e2e_dir, "testcases.json")):
         tc_payload = {
             "workflow": wf_name,

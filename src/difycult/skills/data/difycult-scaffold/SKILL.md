@@ -9,7 +9,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.4.0"
+  version: "0.5.0"
   requires:
     bins:
       - difycult
@@ -68,7 +68,7 @@ If this fails with 401/403/404 or a connection error, switch to Route B (`refere
 - `assets/` — extracted `config_files` and icons from `.ifpkg` archives.
 - `tests/test_<module>.py` — `unittest` files (graph apps only; `unpack` generates minimal `callable(main)` stubs — upgrade with `difycult test generate --replace-stubs`).
 - `e2e/testcases.json`, `e2e/input/`, `e2e/output/`.
-- `dist/` and `.gitignore` (ignoring `.env`, `dist/*.yml`, `dist/*.yaml`, `dist/*.ifpkg`, and `e2e/output/`).
+- `dist/` and `.gitignore` (ignoring `.env`, `.env.*` except `.env.example`, `dist/*.yml`, `dist/*.yaml`, `dist/*.ifpkg`, and `e2e/output/`).
 - `.env.example` (plus `.env` copied from it if none existed).
 
 ## 3. Make the imported workflow workable

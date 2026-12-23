@@ -8,8 +8,8 @@ Your goal is to make the manual step effortless and error-free for the user, the
 
 Choose `--inject-env` vs `--no-inject-env` deliberately:
 
-- **Default (`difycult deploy --dry-run` / `difycult build`)**: injects workflow `environment_variables` from `.env` into `dist/<name>.yml`. Convenient when the user is importing into their own Studio app, **unless** `.env` is empty and Studio already holds the live secret values (importing blank values can overwrite existing secrets in Studio!).
-- **Safe/shared (`difycult build --no-inject-env`)**: leaves `environment_variables` values blank so no secrets touch disk in `dist/`. Tell the user explicitly to double-check **Environment Variables** in Studio after importing.
+- **Default (`difycult deploy --dry-run` / `difycult build`)**: injects workflow `environment_variables` from `.env` into `dist/<name>.yml`. Use this to update the user's own app. If `deploy --dry-run` warns about variables with no value, have the user fill them in in `.env` and build again: importing the file replaces the values stored in Studio with empty ones.
+- **Shared file (`difycult build --no-inject-env`)**: leaves `environment_variables` values blank so the file holds no secrets. Use it only for a file that goes to someone else. Importing it over an existing app erases the values already set there, so every variable must be entered again under **Environment Variables** before publishing.
 
 Always tell the user the **exact absolute path** of `dist/<name>.yml`.
 

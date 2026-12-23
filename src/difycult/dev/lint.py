@@ -18,6 +18,7 @@ from difycult.core.config import (
     require_workflow_dir,
 )
 from difycult.core.skill_package import SKILL_MD_NAME, validate_skill_directory
+from difycult.dev.secrets import env_file_warnings, lint_hardcoded_keys
 from difycult.llm.dotprompt import (
     DotpromptError,
     FrontmatterError,
@@ -525,6 +526,9 @@ def lint_workflow_dir(workflow_dir: str, strict: bool = False) -> Tuple[List[str
 
     with open(template_path, encoding="utf-8") as f:
         dsl = yaml.safe_load(f) or {}
+
+    warnings.extend(env_file_warnings(workflow_dir))
+    warnings.extend(lint_hardcoded_keys(workflow_dir, dsl))
 
     if is_roster_agent_dsl(dsl):
         _lint_roster_agent_dsl(workflow_dir, dsl, errors, warnings)

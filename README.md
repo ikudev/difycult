@@ -113,7 +113,7 @@ uv run difycult --help
 
 ```text
 my-dify-workflow/
-├── .gitignore                             # Ignores .env, dist/*.yml|yaml|ifpkg, e2e/output/
+├── .gitignore                             # Ignores .env*, dist/*.yml|yaml|ifpkg, e2e/output/
 ├── .difycult-spec.md                      # Optional design spec created during workflow design
 ├── template.yml                           # Template DSL (Code nodes reference @file:nodes/...)
 ├── .env                                   # Workflow secrets & API keys (gitignored)
@@ -189,7 +189,7 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`skill eval run`**          | Eval (Skill)| `difycult skill eval run [--skill <s>] [--without-skill] [--dry-run] [--model <m>]`                  | Run progressive-disclosure behavioral evals for Agent Skills (with `--without-skill` A/B baseline). |
 | **`skill eval analyze`**      | Eval (Skill)| `difycult skill eval analyze [<report_or_run_dir>] [--json]`                                         | Cluster skill eval failures (under/over-trigger, routing, unread refs, procedure).                   |
 | **`skill eval compare`**      | Eval (Skill)| `difycult skill eval compare <baseline.json> <candidate.json> [--json]`                              | Compare two skill eval `report.json` files (pass rate, trigger Precision & Recall deltas).           |
-| **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, `prompts/*.prompt`, and `skills/*` refs & schemas.    |
+| **`lint`**                    | Develop     | `difycult lint [--strict]`                                                                           | Statically check `template.yml`, `nodes/*.py`, `prompts/*.prompt`, and `skills/*` refs & schemas, and warn about likely hard-coded keys and `.env` files Git doesn't ignore. |
 | **`build`**                   | Develop     | `difycult build [--format auto\|yaml\|ifpkg] [--inject-env \| --no-inject-env] [--out <path>]`       | Compile template, Code nodes, Dotprompts, and Agent skills into `dist/<name>.yml` or `.ifpkg`.      |
 | **`check`**                   | Develop     | `difycult check [--strict] [--skip-lint] [--no-inject-env] [--out <path>]`                           | Run **`test` -> `lint` -> `build`** in sequence.                                                     |
 | **`e2e generate`**            | E2E (WF)    | `difycult e2e generate [--out <path>] [--merge] [--force] [--dry-run]`                              | Generate starter `e2e/testcases.json` cases and `e2e/input/` fixtures from `template.yml`.           |
@@ -199,9 +199,9 @@ Run commands with `difycult <command> [arguments] [options]`.
 | **`e2e compare`**             | E2E (WF)    | `difycult e2e compare <baseline.json> <candidate.json> [--json]`                                    | Compare two workflow E2E `report.json` files for regressions, fixes, and pass-rate delta.            |
 | **`sync pull`**       | Sync        | `difycult sync pull [--app-id <id>] [--format yaml\|ifpkg] [--file <path>] [--include-tools]`  | Download DSL or `.ifpkg` from Dify Console API and unpack into the workflow directory.                     |
 | **`sync download`**   | Sync        | `difycult sync download [--app-id <id>] [--format yaml\|ifpkg] [--out <path>]`                 | Export workflow DSL or `.ifpkg` package from the Dify Console API.                                         |
-| **`sync upload`**     | Sync        | `difycult sync upload [--file <path>] [--app-id <id>]`                                        | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API.                |
+| **`sync upload`**     | Sync        | `difycult sync upload [--file <path>] [--app-id <id>] [--allow-empty <NAME>]`                                        | Import compiled DSL (`.yml`/`.yaml`) or `.ifpkg` package into Dify via the Console API.                |
 | **`sync unpack`**     | Sync        | `difycult sync unpack [--file <path>] [--include-tools]`                                      | Unpack an exported DSL or `.ifpkg` into the workflow directory.                                            |
-| **`deploy`**          | Deploy      | `difycult deploy [--dry-run] [--no-inject-env] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` -> `lint` -> `build` -> `upload`** (or stop before upload with `--dry-run`).    |
+| **`deploy`**          | Deploy      | `difycult deploy [--dry-run] [--no-inject-env] [--allow-empty <NAME>] [--skip-lint] [--file <path>] [--app-id <id>]` | Run **`test` -> `lint` -> `build` -> `upload`** (or stop before upload with `--dry-run`). Stops if an environment variable has no value, unless `--allow-empty` names it. |
 
 ---
 

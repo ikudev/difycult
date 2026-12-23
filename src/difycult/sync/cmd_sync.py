@@ -4,7 +4,7 @@ from typing import Annotated, Optional
 
 import typer
 
-from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
+from difycult._cli_helpers import AllowEmptyOpt, DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
 from difycult.scaffold.unpack import unpack_dsl
 from difycult.sync.download import download_dsl
 from difycult.sync.pull import pull_workflow
@@ -92,6 +92,7 @@ def cmd_sync_upload(
         typer.Option("--file", help="DSL (.yml/.yaml) or .ifpkg file to upload (default: <dist-dir>/<name>.yml)."),
     ] = None,
     app_id: Annotated[Optional[str], typer.Option("--app-id", help="Dify App ID override.")] = None,
+    allow_empty: AllowEmptyOpt = None,
     workflow_dir: WorkflowDirOpt = None,
     dist_dir: DistDirOpt = None,
 ) -> None:
@@ -104,6 +105,7 @@ def cmd_sync_upload(
                 app_id=app_id,
                 workflow_dir=wf_dir,
                 dist_dir=d_dir,
+                allow_empty=allow_empty or (),
             ),
             0,
         )[1]
