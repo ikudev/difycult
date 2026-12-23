@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -44,6 +45,13 @@ class TestSetupAndSkills(unittest.TestCase):
         self.assertEqual(bundled_dir, SKILL_BUNDLE_DIR)
         names = [p.name for p in list_bundled_skills()]
         self.assertEqual(names, EXPECTED_SKILLS)
+
+    def test_setup_installs_cli_from_pypi(self):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch("difycult.setup.cmd_setup.shutil.which", return_value="/usr/bin/uv"):
+            with patch("difycult.setup.cmd_setup.subprocess.run", return_value=done) as run:
+                self.assertEqual(run_setup(cli_only=True), 0)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/uv", "tool", "install", "--upgrade", "difycult"])
 
     def test_setup_workspace_falls_back_to_bundled_copy_when_npx_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

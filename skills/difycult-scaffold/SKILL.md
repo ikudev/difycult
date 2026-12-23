@@ -9,11 +9,11 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.3.0"
+  version: "0.3.1"
   requires:
     bins:
       - difycult
-    install: "uv tool install git+https://github.com/ikudev/difycult.git"
+    install: "uv tool install difycult"
 ---
 
 # Scaffold, import, and sync a Dify workflow

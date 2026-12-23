@@ -14,6 +14,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoSlug = "ikudev/difycult"
 $RepoUrl = "https://github.com/ikudev/difycult.git"
+$PypiPackage = "difycult"
 
 if ($CliOnly -and $SkillsOnly) {
     throw "-CliOnly and -SkillsOnly cannot be used together."
@@ -55,7 +56,7 @@ function Install-DifycultCli {
     } elseif ($Version) {
         $pkgSpec = "git+${RepoUrl}@${Version}"
     } else {
-        $pkgSpec = "git+${RepoUrl}"
+        $pkgSpec = $PypiPackage
     }
 
     Write-Host "==> Installing difycult CLI from $pkgSpec..."
