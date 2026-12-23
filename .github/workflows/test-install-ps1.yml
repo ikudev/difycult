@@ -54,3 +54,25 @@ jobs:
           $n = @(Get-ChildItem -Recurse -Force -Filter SKILL.md -Path . | Where-Object FullName -match 'difycult-').Count
           "skills found: $n"
           if ($n -lt 10) { exit 1 }
+
+  setup:
+    name: setup / ${{ matrix.from }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [pypi, branch]
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - shell: pwsh
+        env:
+          # Stand in for a real console, which always accepts Unicode output
+          PYTHONIOENCODING: utf-8
+          SPEC: ${{ matrix.from == 'pypi' && 'difycult' || format('git+https://github.com/{0}@{1}', github.repository, github.sha) }}
+        run: |
+          uvx --from $env:SPEC difycult setup --agent claude-code
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $n = @(Get-ChildItem "$HOME\.agents\skills", "$HOME\.claude\skills" -Recurse -Force -Filter SKILL.md -ErrorAction SilentlyContinue).Count
+          "skills found: $n"
+          if ($n -lt 10) { exit 1 }

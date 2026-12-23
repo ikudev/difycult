@@ -37,6 +37,10 @@ function Find-Uv {
     return $null
 }
 
+function Test-Interactive {
+    return [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+}
+
 function Install-DifycultCli {
     $uvBin = Find-Uv
     if (-not $uvBin) {
@@ -44,7 +48,11 @@ function Install-DifycultCli {
             throw "'uv' is not installed and -NoInstallUv was set. Install uv from https://docs.astral.sh/uv/getting-started/installation/"
         }
         Write-Host "==> Installing uv..."
-        Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+        # uv's installer refuses to run under the default Restricted policy, so bypass it for this child process only.
+        & powershell -NoProfile -ExecutionPolicy ByPass -Command "Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression"
+        if ($LASTEXITCODE -ne 0) {
+            throw "uv installation failed with exit code $LASTEXITCODE"
+        }
         $uvBin = Find-Uv
         if (-not $uvBin) {
             throw "uv installation finished, but 'uv' was not found on PATH."
@@ -81,7 +89,8 @@ function Install-DifycultCli {
 }
 
 function Install-DifycultSkills {
-    $npxCmd = Get-Command npx -ErrorAction SilentlyContinue
+    # Plain `npx` resolves to npx.ps1, which the default Restricted execution policy blocks.
+    $npxCmd = Get-Command npx.cmd, npx.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $npxCmd) {
         if ($SkillsOnly) {
             throw "'npx' (Node.js) is required to install agent skills."
@@ -92,7 +101,7 @@ function Install-DifycultSkills {
 
     Write-Host "==> Installing difycult agent skills from $RepoSlug..."
     $npxArgs = @("--yes", "skills", "add", $RepoSlug)
-    if ($Yes) {
+    if ($Yes -or -not (Test-Interactive)) {
         $npxArgs += "-y"
     }
     foreach ($a in $Agent) {
@@ -112,7 +121,7 @@ function Test-ShouldInstallSkills {
     if ($SkillsOnly -or $Yes -or $Agent.Count -gt 0 -or $Skill.Count -gt 0) {
         return $true
     }
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-Interactive)) {
         return $true
     }
     while ($true) {
