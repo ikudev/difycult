@@ -1,4 +1,5 @@
 """Tests for workflow-dir path resolution and .env precedence in difycult.core.config."""
+import contextlib
 import os
 import tempfile
 import unittest
@@ -30,17 +31,18 @@ class TestConfigPaths(unittest.TestCase):
         reset_dirs()
 
     def test_defaults_resolve_relative_to_cwd(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             os.environ.pop("DIFYCULT_DIR", None)
             os.environ.pop("DIFYCULT_DIST_DIR", None)
             reset_dirs()
 
-            self.assertEqual(resolve_workflow_dir(), os.path.realpath(tmp))
-            self.assertEqual(resolve_dist_dir(), os.path.realpath(os.path.join(tmp, "dist")))
-            self.assertEqual(get_workflow_dir(), os.path.realpath(tmp))
-            self.assertEqual(get_dist_dir(), os.path.realpath(os.path.join(tmp, "dist")))
-            self.assertEqual(get_workflow_name(), os.path.basename(os.path.realpath(tmp)))
+            # Not `tmp`: macOS resolves its symlink on chdir, and Windows may spell it with 8.3 short names.
+            cwd = os.getcwd()
+            self.assertEqual(resolve_workflow_dir(), cwd)
+            self.assertEqual(resolve_dist_dir(), os.path.join(cwd, "dist"))
+            self.assertEqual(get_workflow_dir(), cwd)
+            self.assertEqual(get_dist_dir(), os.path.join(cwd, "dist"))
+            self.assertEqual(get_workflow_name(), os.path.basename(cwd))
 
     def test_env_var_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,7 +65,7 @@ class TestConfigPaths(unittest.TestCase):
             self.assertEqual(set_dist_dir(explicit_dist), os.path.abspath(explicit_dist))
 
     def test_dotenv_precedence(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             cwd_dir = os.path.join(tmp, "caller")
             wf_dir = os.path.join(tmp, "demo_wf")
             os.makedirs(cwd_dir)

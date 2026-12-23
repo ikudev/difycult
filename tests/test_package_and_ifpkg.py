@@ -1,4 +1,5 @@
 """Tests for loading, importing, unpacking, downloading, and uploading Dify DSL and .ifpkg files."""
+import contextlib
 import copy
 import hashlib
 import io
@@ -215,9 +216,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
                 derive_workflow_name(loaded)
 
     def test_init_from_ifpkg_with_tools_and_cwd_default(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
-
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             dsl = copy.deepcopy(SAMPLE_DSL)
             dsl["app"]["name"] = "My Sample App"
             tool_dsl = copy.deepcopy(SAMPLE_DSL)
@@ -267,8 +266,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.join(cwd_wf, "dist")))
 
     def test_unpack_ifpkg_full_roundtrip_and_default_dist_discovery(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             wf_dir = os.path.join(tmp, "sample_wf")
             dist_dir = os.path.join(wf_dir, "dist")
             os.makedirs(dist_dir, exist_ok=True)
@@ -328,8 +326,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             self.assertEqual(layout["nodes"]["1004"]["position"], {"x": 400, "y": 100})
 
     def test_download_pull_and_upload_mocked_console_api(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             wf_dir = os.path.join(tmp, "sample_wf")
             os.makedirs(wf_dir)
             os.environ["DIFY_CONSOLE_TOKEN"] = "test-console-token"
@@ -406,8 +403,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             self.assertEqual(payload["app_id"], "app-uuid-123")
 
     def test_console_api_csrf_and_cookie_headers(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             wf_dir = os.path.join(tmp, "sample_wf")
             r_create = self.runner.invoke(app, ["create", wf_dir])
             self.assertEqual(r_create.exit_code, 0, r_create.output)

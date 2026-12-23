@@ -3,11 +3,12 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +21,7 @@ from difycult._skills_check import (
     find_parent_workspace_skills,
     parse_skill_version,
 )
-from difycult.setup._antigravity import link_skills_for_antigravity
+from difycult.setup._antigravity import _strip_extended_prefix, link_skills_for_antigravity
 from difycult.setup.cmd_setup import _run_captured, run_setup
 from difycult.skills._bundle import SKILL_BUNDLE_DIR, get_bundled_skills_dir, list_bundled_skills
 
@@ -65,7 +66,7 @@ class TestSetupAndSkills(unittest.TestCase):
     def test_setup_installs_cli_from_pypi(self):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with patch("difycult.setup.cmd_setup.shutil.which", return_value="/usr/bin/uv"):
-            with patch("difycult.setup.cmd_setup.subprocess.run", return_value=done) as run:
+            with patch("difycult.setup.cmd_setup.subprocess.run", return_value=done) as run, redirect_stdout(io.StringIO()):
                 self.assertEqual(run_setup(cli_only=True), 0)
         self.assertEqual(run.call_args.args[0], ["/usr/bin/uv", "tool", "install", "--upgrade", "difycult"])
 
@@ -76,7 +77,7 @@ class TestSetupAndSkills(unittest.TestCase):
             fake_home = tmp_path / "home"
             ws.mkdir()
             fake_home.mkdir()
-            with patch("difycult.setup.cmd_setup.shutil.which", return_value=None):
+            with patch("difycult.setup.cmd_setup.shutil.which", return_value=None), redirect_stdout(io.StringIO()):
                 rc = run_setup(workspace=True, skills_only=True, cwd=ws, home=fake_home)
             self.assertEqual(rc, 0)
 
@@ -117,6 +118,33 @@ class TestSetupAndSkills(unittest.TestCase):
             self.assertTrue((home / ".gemini" / "antigravity-cli" / "skills" / "difycult-develop" / "SKILL.md").is_file())
             self.assertTrue(real_custom.is_dir())
             self.assertFalse(stale_link.is_symlink())
+
+    def test_extended_length_prefix_is_stripped_from_link_targets(self):
+        self.assertEqual(_strip_extended_prefix("\\\\?\\C:\\Users\\a"), "C:\\Users\\a")
+        self.assertEqual(_strip_extended_prefix("\\\\?\\UNC\\server\\share"), "\\\\server\\share")
+        self.assertEqual(_strip_extended_prefix("/home/a"), "/home/a")
+
+    @unittest.skipUnless(
+        os.name == "nt" and sys.version_info >= (3, 12), "junction detection needs Windows and Python 3.12+"
+    )
+    def test_antigravity_prunes_stale_junctions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".gemini").mkdir()
+            canonical = home / ".agents" / "skills"
+            for name in ("difycult-workflow", "difycult-old"):
+                (canonical / name).mkdir(parents=True)
+                (canonical / name / "SKILL.md").write_text("---\nname: test\n---\n", encoding="utf-8")
+
+            # Without Developer Mode, Windows refuses symlinks and the linker falls back to junctions.
+            with patch("difycult.setup._antigravity.os.symlink", side_effect=OSError):
+                link_skills_for_antigravity(home=home, skills_dir=canonical)
+                ide_dir = home / ".gemini" / "config" / "skills"
+                self.assertTrue((ide_dir / "difycult-old").is_junction())
+
+                shutil.rmtree(canonical / "difycult-old")
+                link_skills_for_antigravity(home=home, skills_dir=canonical)
+            self.assertEqual([p.name for p in ide_dir.iterdir()], ["difycult-workflow"])
 
     def test_skills_version_drift_warning(self):
         with tempfile.TemporaryDirectory() as tmp:
