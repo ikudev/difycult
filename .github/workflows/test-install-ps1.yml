@@ -1,0 +1,76 @@
+name: Test install.ps1
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["install.ps1", ".github/workflows/test-install-ps1.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.shell }} / ${{ matrix.policy }} / ${{ matrix.case.name }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+        # Restricted is the default on Windows client editions
+        policy: [Restricted, RemoteSigned]
+        case:
+          - { name: cli-and-skills, args: "-Yes -Agent claude-code" }
+          - { name: cli-only, args: "-CliOnly" }
+          - { name: git-ref, args: "-CliOnly -Version v0.3.2" }
+          - { name: skills-only, args: "-SkillsOnly -Yes -Agent claude-code" }
+    steps:
+      - name: Install
+        shell: pwsh
+        env:
+          SHELL_EXE: ${{ matrix.shell }}
+          POLICY: ${{ matrix.policy }}
+          ARGS: ${{ matrix.case.args }}
+          URL: https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1
+        run: |
+          "uv preinstalled: $([bool](Get-Command uv -ErrorAction SilentlyContinue))"
+          $cmd = if ($env:ARGS) { "& ([scriptblock]::Create((irm $env:URL))) $env:ARGS" } else { "irm $env:URL | iex" }
+          "> $cmd"
+          & $env:SHELL_EXE -NoProfile -ExecutionPolicy $env:POLICY -Command "`"shell `$(`$PSVersionTable.PSVersion) policy `$(Get-ExecutionPolicy)`"; $cmd"
+          "exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE
+      - name: Check the CLI
+        if: matrix.case.name != 'skills-only'
+        shell: pwsh
+        run: |
+          $v = & "$HOME\.local\bin\difycult.exe" --version
+          $v
+          if ($v -ne "difycult 0.3.2") { exit 1 }
+          & "$HOME\.local\bin\difycult.exe" info
+      - name: Check the skills
+        if: matrix.case.name == 'cli-and-skills' || matrix.case.name == 'skills-only'
+        shell: pwsh
+        run: |
+          $n = @(Get-ChildItem -Recurse -Force -Filter SKILL.md -Path . | Where-Object FullName -match 'difycult-').Count
+          "skills found: $n"
+          if ($n -lt 10) { exit 1 }
+
+  setup:
+    name: setup / ${{ matrix.from }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [pypi]
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - shell: pwsh
+        env:
+          SPEC: ${{ matrix.from == 'pypi' && 'difycult' || format('git+https://github.com/{0}@{1}', github.repository, github.sha) }}
+        run: |
+          uvx --from $env:SPEC difycult setup --agent claude-code
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $n = @(Get-ChildItem "$HOME\.agents\skills", "$HOME\.claude\skills" -Recurse -Force -Filter SKILL.md -ErrorAction SilentlyContinue).Count
+          "skills found: $n"
+          if ($n -lt 10) { exit 1 }
