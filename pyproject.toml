@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "difycult"
-version = "0.4.0"
+version = "0.4.1"
 description = "The Agent CLI for Dify workflows — scaffold, develop, test, lint, evaluate, and sync Dify workflows as code"
 readme = "README.md"
 license = "MIT"
