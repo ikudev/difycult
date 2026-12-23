@@ -1,6 +1,6 @@
 # E2E dataset schema (`e2e/testcases.json`)
 
-`difycult e2e validate` and `difycult e2e run` use the built-in runner (`difycult.core.e2e_runner`) unless a custom `e2e/run_e2e.py` exists in the workflow directory.
+`difycult e2e validate` and `difycult e2e run` use the built-in runner (`difycult.core.e2e_runner`) unless a custom `e2e/run_e2e.py` exists in the workflow directory. `difycult e2e run --local` always uses the built-in runner.
 
 ## Case structure
 
@@ -50,8 +50,33 @@
   - `len`, `len_gte`, `len_lte`
   - `type` (`string`, `integer`, `number`, `boolean`, `array`, `object`, `null`)
   - `exists` (`true` / `false`)
+- **`mocks`** *(used only by `e2e run --local`)*: maps a node title (or ID) to the reply of that LLM, question classifier, or parameter extractor node. Set it on the suite, a case, or a turn; the most specific one wins.
 - **`expect_nodes`**: node `title` strings that must have run and succeeded.
 - **`expect_nodes_absent`**: node `title` strings that must not have executed.
+
+### Mock replies
+
+```json
+{
+  "mocks": {"Summarize": "A short summary."},
+  "cases": [
+    {
+      "case_id": "N-01",
+      "inputs": {"query": "refund please"},
+      "mocks": {
+        "Route request": "Billing",
+        "Extract order": {"order_id": "A-1"}
+      }
+    }
+  ]
+}
+```
+
+- **LLM**: the reply text, or a JSON object when the node has structured output enabled.
+- **Question classifier**: a class name or class ID.
+- **Parameter extractor**: a JSON object of parameter values.
+
+A node inside an iteration or loop gets the same reply every time. A case fails if a model node runs without a mock.
 
 ## Conversational (`advanced-chat`, `chat`, `agent-chat`) & Completion (`completion`) schemas
 

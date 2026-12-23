@@ -49,6 +49,11 @@ def _recommended_action(
             "Published Dify app is stale (missing expected node). Build/upload via 'difycult deploy' or ask the user to Import DSL & Publish in Dify Studio.",
             "difycult-deploy",
         )
+    if category == "mock_reply_error":
+        return (
+            f"Add or correct the reply for '{key}' under \"mocks\" in e2e/testcases.json, then rerun with --local.",
+            "difycult-eval-workflow",
+        )
     if category == "node_error":
         if node_type == "llm":
             return (
@@ -90,6 +95,7 @@ def _classify_case(
     detail: Optional[Dict[str, Any]],
     *,
     app_mode: Optional[str] = None,
+    local: bool = False,
 ) -> Dict[str, Any]:
     failures = [str(f) for f in (case_record.get("failures") or [])]
     node_execs = (detail or {}).get("node_executions") or []
@@ -128,7 +134,12 @@ def _classify_case(
         None,
     )
 
-    if stale_hit:
+    mock_hit = next((f for f in failures if "mock reply" in f or "mocks:" in f), None) if local else None
+
+    if mock_hit:
+        category = "mock_reply_error"
+        key = mock_hit.split("'")[1] if "'" in mock_hit else "mocks"
+    elif stale_hit and not local:
         category = "stale_published_app"
         key = stale_hit.split("'")[1] if "'" in stale_hit else "unknown_node"
     elif first_failing_node is not None:
@@ -137,9 +148,9 @@ def _classify_case(
     elif tool_hit:
         category = "tool_assertion_mismatch"
         key = tool_hit.split("'")[1] if "'" in tool_hit else "unknown_tool"
-    elif branch_hit:
+    elif branch_hit or stale_hit:
         category = "branch_mismatch"
-        key = branch_hit.split("'")[1] if "'" in branch_hit else "unexpected_branch"
+        key = (branch_hit or stale_hit).split("'")[1] if "'" in (branch_hit or stale_hit) else "unexpected_branch"
     elif output_hit:
         category = "output_assertion_mismatch"
         key = output_hit.split(":", 1)[0]
@@ -196,7 +207,9 @@ def analyze_run(target: Optional[str] = None, workflow_dir: Optional[str] = None
             except Exception:
                 detail = None
 
-        classified = _classify_case(rec, detail, app_mode=report.get("app_mode"))
+        classified = _classify_case(
+            rec, detail, app_mode=report.get("app_mode"), local=report.get("runner") == "local"
+        )
         failing_cases.append(classified)
 
         ckey = (classified["category"], classified["cluster_key"])

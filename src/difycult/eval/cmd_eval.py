@@ -60,15 +60,22 @@ def cmd_eval_generate(
 )
 def cmd_eval_run(
     ctx: typer.Context,
+    local: Annotated[
+        bool,
+        typer.Option(
+            "--local",
+            help="Run in-process on graphon with mocked LLM replies, without Dify (needs the graphon extra).",
+        ),
+    ] = False,
     workflow_dir: WorkflowDirOpt = None,
 ) -> None:
-    """Run E2E tests against the live Dify Workflow API.
+    """Run E2E tests against the live Dify Workflow API, or locally with --local.
 
     Extra flags (such as --case, --dry-run, --timeout, --testcases, --user)
     are forwarded to e2e/run_e2e.py or the built-in E2E runner.
     """
     wf_dir, _ = resolve_dirs(ctx, workflow_dir)
-    run_guarded(lambda: run_e2e_tests(extra_args=list(ctx.args), workflow_dir=wf_dir))
+    run_guarded(lambda: run_e2e_tests(extra_args=list(ctx.args), workflow_dir=wf_dir, local=local))
 
 
 @e2e_app.command("validate")

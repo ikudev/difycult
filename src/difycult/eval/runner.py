@@ -12,9 +12,18 @@ from difycult.core.e2e_runner import run_e2e
 def run_e2e_tests(
     extra_args: Optional[List[str]] = None,
     workflow_dir: Optional[str] = None,
+    local: bool = False,
 ) -> int:
-    """Execute custom e2e/run_e2e.py if present, otherwise use the built-in E2E runner."""
+    """Execute custom e2e/run_e2e.py if present, otherwise use the built-in E2E runner.
+
+    A local run always uses the built-in runner, because a custom script calls Dify itself.
+    """
     wf_dir = require_workflow_dir(workflow_dir)
+    if local:
+        from difycult.eval.local_runner import LocalBackend
+
+        return run_e2e(wf_dir, argv=extra_args or [], local_backend=LocalBackend)
+
     e2e_script = os.path.join(wf_dir, "e2e", "run_e2e.py")
     if os.path.isfile(e2e_script):
         cmd = [sys.executable, e2e_script] + (extra_args or [])

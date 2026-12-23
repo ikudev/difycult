@@ -28,7 +28,7 @@ jobs:
           fi
       - name: Run tests
         run: |
-          uv sync --locked
+          uv sync --locked --extra graphon
           uv run python -m unittest discover -s tests -v
       - name: Build
         run: uv build --out-dir dist

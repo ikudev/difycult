@@ -15,6 +15,7 @@ difycult e2e analyze -C <dir> --json
 
 | Cluster category | Meaning | Fix & handoff |
 |---|---|---|
+| `mock_reply_error` | `--local` only: a model node ran without a usable reply | Add or correct the node's entry under `mocks` in `e2e/testcases.json` (`dataset-schema.md`), then rerun with `--local`. |
 | `stale_published_app` | An `expect_nodes` node did not run — Dify is still executing an older published graph | Do **not** debug local code or prompts. Hand off to `difycult-deploy` to upload/import and **Publish** in Studio, then rerun `--case`. |
 | `node_error` (Code) | A Python Code node raised an exception or omitted a declared output key | Copy `first_failing_node.inputs` into a new regression test in `tests/test_<module>.py` (`difycult-test`), reproduce locally with `difycult test run --node <module>`, fix `nodes/<module>.py` (`difycult-develop`). |
 | `node_error` (LLM) | LLM upstream/provider error, invalid JSON schema, or bad variable selector | Copy `first_failing_node.inputs` into `llm_evals/eval_<slug>.yaml`, refine `prompts/<slug>.prompt` (`difycult-prompt`), and iterate offline/in isolation with `difycult-eval-llm` before redeploying. |

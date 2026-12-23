@@ -37,6 +37,7 @@ app = typer.Typer(
         "  difycult check                  Run unit tests, lint, and compile dist/<name>.yml\n"
         "  difycult e2e generate           Generate starter workflow E2E cases and fixtures\n"
         "  difycult e2e validate           Validate e2e/testcases.json offline\n"
+        "  difycult e2e run --local        Run E2E cases without Dify, with mocked LLM replies\n"
         "  difycult e2e run --case N-01    Run workflow E2E tests against Dify Workflow API\n"
         "  difycult e2e analyze            Cluster workflow E2E failures and inspect failing nodes\n"
         "  difycult deploy                 Run checks and upload DSL via Console API"
