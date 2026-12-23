@@ -47,11 +47,16 @@ def _copy_bundled_skills(bundled_dir: Path, dest_root: Path) -> int:
     return count
 
 
+def _run_captured(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    # npx and uv print UTF-8, which the default Windows code page cannot always decode.
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+
+
 def _run_npx(args: list[str]) -> subprocess.CompletedProcess[str]:
     npx_bin = shutil.which("npx")
     if not npx_bin:
         raise FileNotFoundError("npx executable not found on PATH")
-    return subprocess.run([npx_bin, *args], capture_output=True, text=True, check=False)
+    return _run_captured([npx_bin, *args])
 
 
 def _install_cli(*, dev: bool) -> bool:
@@ -65,7 +70,7 @@ def _install_cli(*, dev: bool) -> bool:
     else:
         cmd = [uv_bin, "tool", "install", "--upgrade", PYPI_PACKAGE]
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = _run_captured(cmd)
     if res.returncode != 0:
         typer.echo("  [WARN] Could not install difycult CLI automatically.")
         if res.stderr.strip():
