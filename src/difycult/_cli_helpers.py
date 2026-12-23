@@ -22,6 +22,15 @@ DistDirOpt = Annotated[
     ),
 ]
 
+AllowEmptyOpt = Annotated[
+    Optional[list[str]],
+    typer.Option(
+        "--allow-empty",
+        metavar="NAME",
+        help="Upload this environment variable even though it has no value (repeatable).",
+    ),
+]
+
 
 def resolve_dirs(
     ctx: typer.Context,

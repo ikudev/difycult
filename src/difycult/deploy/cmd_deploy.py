@@ -4,7 +4,7 @@ from typing import Annotated, Optional
 
 import typer
 
-from difycult._cli_helpers import DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
+from difycult._cli_helpers import AllowEmptyOpt, DistDirOpt, WorkflowDirOpt, resolve_dirs, run_guarded
 from difycult.deploy.deploy import deploy_workflow
 
 
@@ -28,6 +28,7 @@ def register_deploy_command(app: typer.Typer) -> None:
             bool,
             typer.Option("--dry-run", help="Run test, lint, and build locally without uploading to Dify."),
         ] = False,
+        allow_empty: AllowEmptyOpt = None,
         workflow_dir: WorkflowDirOpt = None,
         dist_dir: DistDirOpt = None,
     ) -> None:
@@ -42,5 +43,6 @@ def register_deploy_command(app: typer.Typer) -> None:
                 dist_dir=d_dir,
                 skip_lint=skip_lint,
                 dry_run=dry_run,
+                allow_empty=allow_empty or (),
             )
         )

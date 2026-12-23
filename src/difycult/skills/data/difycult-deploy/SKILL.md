@@ -30,7 +30,10 @@ difycult deploy -C <dir> --dry-run
 
 `difycult deploy --dry-run` runs `test` -> `lint` -> `build` (`dist/<name>.yml`) without calling the Console API. Stop on any failure.
 
-**Env injection:** `build` injects workflow `environment_variables` values from `.env` (keys starting with `DIFY_` are skipped) into `dist/<name>.yml`. If handing the file to someone else or importing into Studio manually where secrets are already configured, build with `--no-inject-env` (`difycult build -C <dir> --no-inject-env`) unless the user wants `.env` values included in the import file.
+**Env injection:** `build` injects workflow `environment_variables` values from `.env` (keys starting with `DIFY_` are skipped) into `dist/<name>.yml`. An import replaces **every** environment variable in the app's draft, so a variable with no value in the file erases the value stored in Dify, even if it was already set in Studio.
+
+- `deploy` and `sync upload` stop and name any variable with no value; `deploy --dry-run` only warns. Ask the user to fill in `.env`. Pass `--allow-empty <NAME>` only for a variable the user confirms should be empty.
+- **Never use `--no-inject-env` to update an app because its secrets are already set in Studio.** Use it only for a file that goes to someone else (`difycult build -C <dir> --no-inject-env`), and tell them to enter every variable after importing and before publishing.
 
 ## 2. Check API readiness & choose route
 

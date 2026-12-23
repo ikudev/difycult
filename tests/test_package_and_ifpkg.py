@@ -380,7 +380,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_upload):
                 r_up_pkg = self.runner.invoke(
                     app,
-                    ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.ifpkg")],
+                    ["sync", "upload", "--allow-empty", "DIFY_SHOULD_SKIP", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.ifpkg")],
                 )
             self.assertEqual(r_up_pkg.exit_code, 0, r_up_pkg.output)
             pkg_req = upload_requests[-1]
@@ -394,7 +394,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
             with patch("urllib.request.urlopen", side_effect=fake_urlopen_upload):
                 r_up_yml = self.runner.invoke(
                     app,
-                    ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
+                    ["sync", "upload", "--allow-empty", "DIFY_SHOULD_SKIP", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
                 )
             self.assertEqual(r_up_yml.exit_code, 0, r_up_yml.output)
             yml_req = upload_requests[-1]
@@ -452,7 +452,7 @@ class TestPackageAndIfpkg(unittest.TestCase):
                 with patch("urllib.request.urlopen", side_effect=fake_urlopen):
                     r_up = self.runner.invoke(
                         app,
-                        ["sync", "upload", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
+                        ["sync", "upload", "--allow-empty", "DIFY_SHOULD_SKIP", "-C", wf_dir, "--file", os.path.join(wf_dir, "dist", "sample_wf.yml")],
                     )
                 self.assertEqual(r_up.exit_code, 0, r_up.output)
                 req = captured_reqs[-1]

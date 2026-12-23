@@ -41,6 +41,7 @@ src/difycult/
   dev/
     __init__.py
     lint.py                 `difycult lint` static template & AST checks
+    secrets.py              Hard-coded key and un-ignored `.env` file detection (used by `lint`, `create`, `unpack`)
     build.py                `difycult build` AST validation & DSL compilation
     check.py                `difycult check` (`test` -> `lint` -> `build`)
     cmd_dev.py              Typer command registration for `lint`, `build`, `check`
