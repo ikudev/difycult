@@ -1,4 +1,6 @@
 """Typer CLI entrypoint for difycult — the Agent CLI for Dify workflows."""
+import io
+import sys
 from typing import Annotated, Optional
 
 import typer
@@ -86,4 +88,8 @@ register_deploy_command(app)
 
 
 def main() -> None:
+    # Piped output on Windows uses the legacy code page; never crash on characters it lacks.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     app(prog_name="difycult")

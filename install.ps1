@@ -37,10 +37,6 @@ function Find-Uv {
     return $null
 }
 
-function Test-Interactive {
-    return [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
-}
-
 function Install-DifycultCli {
     $uvBin = Find-Uv
     if (-not $uvBin) {
@@ -101,7 +97,7 @@ function Install-DifycultSkills {
 
     Write-Host "==> Installing difycult agent skills from $RepoSlug..."
     $npxArgs = @("--yes", "skills", "add", $RepoSlug)
-    if ($Yes -or -not (Test-Interactive)) {
+    if ($Yes) {
         $npxArgs += "-y"
     }
     foreach ($a in $Agent) {
@@ -121,7 +117,7 @@ function Test-ShouldInstallSkills {
     if ($SkillsOnly -or $Yes -or $Agent.Count -gt 0 -or $Skill.Count -gt 0) {
         return $true
     }
-    if (-not (Test-Interactive)) {
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
         return $true
     }
     while ($true) {

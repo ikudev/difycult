@@ -20,7 +20,7 @@ jobs:
         # Restricted is the default on Windows client editions
         policy: [Restricted, RemoteSigned]
         case:
-          - { name: default, args: "" }
+          - { name: cli-and-skills, args: "-Yes -Agent claude-code" }
           - { name: cli-only, args: "-CliOnly" }
           - { name: git-ref, args: "-CliOnly -Version v0.3.1" }
           - { name: skills-only, args: "-SkillsOnly -Yes -Agent claude-code" }
@@ -48,7 +48,7 @@ jobs:
           if ($v -ne "difycult 0.3.1") { exit 1 }
           & "$HOME\.local\bin\difycult.exe" info
       - name: Check the skills
-        if: matrix.case.name == 'default' || matrix.case.name == 'skills-only'
+        if: matrix.case.name == 'cli-and-skills' || matrix.case.name == 'skills-only'
         shell: pwsh
         run: |
           $n = @(Get-ChildItem -Recurse -Force -Filter SKILL.md -Path . | Where-Object FullName -match 'difycult-').Count
@@ -67,8 +67,6 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - shell: pwsh
         env:
-          # Stand in for a real console, which always accepts Unicode output
-          PYTHONIOENCODING: utf-8
           SPEC: ${{ matrix.from == 'pypi' && 'difycult' || format('git+https://github.com/{0}@{1}', github.repository, github.sha) }}
         run: |
           uvx --from $env:SPEC difycult setup --agent claude-code

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -20,7 +21,7 @@ from difycult._skills_check import (
     parse_skill_version,
 )
 from difycult.setup._antigravity import link_skills_for_antigravity
-from difycult.setup.cmd_setup import run_setup
+from difycult.setup.cmd_setup import _run_captured, run_setup
 from difycult.skills._bundle import SKILL_BUNDLE_DIR, get_bundled_skills_dir, list_bundled_skills
 
 EXPECTED_SKILLS = [
@@ -45,6 +46,21 @@ class TestSetupAndSkills(unittest.TestCase):
         self.assertEqual(bundled_dir, SKILL_BUNDLE_DIR)
         names = [p.name for p in list_bundled_skills()]
         self.assertEqual(names, EXPECTED_SKILLS)
+
+    def test_captured_output_is_decoded_as_utf8(self):
+        script = "import sys; sys.stdout.buffer.write('╝█'.encode('utf-8') + bytes([0x90]))"
+        res = _run_captured([sys.executable, "-c", script])
+        self.assertEqual(res.stdout, "╝█\ufffd")
+
+    def test_cli_output_survives_a_legacy_code_page(self):
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        with tempfile.TemporaryDirectory() as tmp:
+            env["HOME"] = env["USERPROFILE"] = tmp
+            env["PATH"] = tmp
+            res = subprocess.run(
+                [sys.executable, "-m", "difycult", "setup", "--cli-only"], env=env, cwd=tmp, capture_output=True
+            )
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_setup_installs_cli_from_pypi(self):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
