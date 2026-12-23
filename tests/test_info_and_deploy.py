@@ -1,4 +1,5 @@
 """Tests for `difycult info` and `difycult deploy --dry-run`."""
+import contextlib
 import json
 import os
 import tempfile
@@ -26,8 +27,7 @@ class TestInfoAndDeploy(unittest.TestCase):
         reset_dirs()
 
     def test_info_outside_and_inside_project_without_leaking_secrets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             # Outside a workflow dir
             res_empty = self.runner.invoke(app, ["info", "--json", "-C", tmp])
             self.assertEqual(res_empty.exit_code, 0, res_empty.output)

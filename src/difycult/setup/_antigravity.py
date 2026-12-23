@@ -35,11 +35,18 @@ def _is_link(path: Path) -> bool:
     return False
 
 
+def _strip_extended_prefix(path: str) -> str:
+    r"""Drop the ``\\?\`` prefix that Windows adds to link targets, so they compare equal to normal paths."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path.removeprefix("\\\\?\\")
+
+
 def _link_target_into(entry: Path, source_root: Path) -> bool:
     if not _is_link(entry):
         return False
     try:
-        target = Path(os.readlink(entry))
+        target = Path(_strip_extended_prefix(os.readlink(entry)))
         if not target.is_absolute():
             target = (entry.parent / target).resolve()
         else:

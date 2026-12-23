@@ -1,4 +1,5 @@
 """CLI tests and end-to-end init/unpack/test/lint/build round-trip tests."""
+import contextlib
 import os
 import re
 import subprocess
@@ -147,9 +148,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
                 self.assertIn(sub, sub_help.stdout)
 
     def test_init_blank_in_target_dir_and_cwd(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
-
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             # 1) Blank create into an explicit directory
             target_dir = os.path.join(tmp, "my_wf")
             res = self.runner.invoke(app, ["create", target_dir])
@@ -207,8 +206,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(cwd_wf, "dist", "cwd_wf.yml")))
 
     def test_init_from_file_and_full_roundtrip(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             export_yml = os.path.join(tmp, "export.yml")
             with open(export_yml, "w", encoding="utf-8") as f:
                 yaml.safe_dump(SAMPLE_DSL, f, sort_keys=False)
@@ -259,8 +257,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
                 self.assertEqual(yaml.safe_load(fa), yaml.safe_load(fb))
 
     def test_env_injection_and_test_fallback(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             export_yml = os.path.join(tmp, "export.yml")
             with open(export_yml, "w", encoding="utf-8") as f:
                 yaml.safe_dump(SAMPLE_DSL, f, sort_keys=False)
@@ -291,8 +288,7 @@ class TestCliAndRoundtrip(unittest.TestCase):
             self.assertEqual(envs["DIFY_SHOULD_SKIP"], "")
 
     def test_signature_mismatch_fails_build(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            os.chdir(tmp)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             export_yml = os.path.join(tmp, "export.yml")
             with open(export_yml, "w", encoding="utf-8") as f:
                 yaml.safe_dump(SAMPLE_DSL, f, sort_keys=False)
