@@ -40,9 +40,9 @@ class _WorkflowCase(unittest.TestCase):
         reset_dirs()
 
     def run_cli(self, *args: str, code: int = 0):
-        # `.env` is loaded into os.environ, so start each command from a clean one, as a real shell would.
+        # Commands load `.env` into os.environ, where values left by an earlier command or test would win.
         os.environ.clear()
-        os.environ.update(self._orig_env)
+        os.environ.update({k: v for k, v in self._orig_env.items() if not k.startswith("DIFY") and k not in ("SERVICE_KEY", "MODE")})
         res = self.runner.invoke(app, list(args))
         self.assertEqual(res.exit_code, code, res.output)
         return res
