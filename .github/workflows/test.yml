@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its running tests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # All Python versions share one machine per system, because macOS runners can be slow to get.
+    # On 3.11 the graphon extra installs nothing, and the tests that need it are skipped.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Python 3.11
+        run: uv run --python 3.11 --locked --extra graphon python -m unittest discover -s tests -v
+      - name: Python 3.12
+        if: ${{ !cancelled() }}
+        run: uv run --python 3.12 --locked --extra graphon python -m unittest discover -s tests -v
+      - name: Python 3.13
+        if: ${{ !cancelled() }}
+        run: uv run --python 3.13 --locked --extra graphon python -m unittest discover -s tests -v

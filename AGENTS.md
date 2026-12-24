@@ -106,6 +106,7 @@ plugin.json                 Agent Plugin manifest
 .claude-plugin/plugin.json  Claude Code plugin manifest
 gemini-extension.json       Gemini CLI extension manifest
 .github/workflows/publish.yml  PyPI release workflow (runs when a GitHub Release is published)
+.github/workflows/test.yml  Test suite on Linux, Windows, and macOS (runs on every pull request)
 .python-version             Pinned Python version for uv
 pyproject.toml              Python package config (`src` layout, `uv_build`, console script `difycult`)
 uv.lock                     Locked dependency graph managed by uv
