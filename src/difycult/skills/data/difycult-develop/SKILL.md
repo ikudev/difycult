@@ -8,7 +8,7 @@ description: >
 metadata:
   author: difycult
   license: MIT
-  version: "0.5.0"
+  version: "0.5.1"
   requires:
     bins:
       - difycult

@@ -1,5 +1,5 @@
 {
   "name": "difycult",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The Agent CLI for Dify workflows — scaffold, develop, test, lint, evaluate, and sync Dify workflows as code."
 }

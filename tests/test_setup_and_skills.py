@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -204,6 +205,24 @@ class TestSetupAndSkills(unittest.TestCase):
         for manifest_rel in ("package.json", "plugin.json", ".claude-plugin/plugin.json", "gemini-extension.json"):
             doc = json.loads((REPO_ROOT / manifest_rel).read_text(encoding="utf-8"))
             self.assertEqual(doc["version"], __version__, f"version mismatch in {manifest_rel}")
+
+    def test_graphon_extra_has_intel_macos_wheels(self):
+        """Without wheels, installing the extra on an Intel Mac compiles llvmlite, which needs one exact LLVM version."""
+        project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        numba = [r for r in project["optional-dependencies"]["graphon"] if r.startswith("numba")]
+        self.assertEqual(len(numba), 1, "PyPI installs ignore uv.lock, so the extra itself must cap numba")
+        spec, marker = numba[0].split(";")
+        self.assertEqual(spec.strip(), "numba<0.63")
+        self.assertIn("sys_platform == 'darwin' and platform_machine == 'x86_64'", marker)
+
+        lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+        for name in ("numba", "llvmlite"):
+            wheels = [w["url"] for p in lock["package"] if p["name"] == name for w in p["wheels"]]
+            # One tag per supported platform: the Intel cap must not cost the others their wheels.
+            for platform in (r"macosx_\d+_\d+_x86_64", r"macosx_\d+_\d+_arm64", r"manylinux\S*_x86_64", "win_amd64"):
+                for python in ("cp312", "cp313"):
+                    with self.subTest(package=name, platform=platform, python=python):
+                        self.assertTrue(any(re.search(rf"-{python}-{python}-{platform}\.whl$", url) for url in wheels))
 
 
 if __name__ == "__main__":
