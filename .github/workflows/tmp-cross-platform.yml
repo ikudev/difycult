@@ -1,0 +1,46 @@
+name: Temporary cross-platform tests
+on:
+  push:
+    branches: [claude/project-thread-t0zw89]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15-intel, macos-latest]
+        python: ["3.13", "3.12", "3.11"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXTRA: ${{ matrix.python != '3.11' && '--extra graphon' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked $EXTRA
+      - run: uv run --locked $EXTRA python -c "import platform; print(platform.platform(), platform.machine(), platform.python_version())"
+      - run: uv run --locked $EXTRA python -m unittest discover -s tests -v
+      - name: Built wheel, resolved without the lock
+        if: always() && matrix.python != '3.11'
+        run: |
+          uv build --wheel --out-dir dist-tmp
+          uv venv --python ${{ matrix.python }} "$RUNNER_TEMP/v"
+          export VIRTUAL_ENV="$RUNNER_TEMP/v"
+          uv pip install "$(ls dist-tmp/*.whl)[graphon]"
+          uv pip list | grep -iE "numba|llvmlite|numpy|graphon"
+          PATH="$RUNNER_TEMP/v/bin:$RUNNER_TEMP/v/Scripts:$PATH"
+          cd "$RUNNER_TEMP"
+          difycult --version
+          difycult create sample
+          cd sample
+          difycult check
+          difycult e2e generate
+          difycult e2e run --local
