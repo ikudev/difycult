@@ -46,8 +46,18 @@ anthropic = ["pydantic-ai-slim[anthropic]"]
 graphon = [
     "graphon>=0.9.0,<0.11; python_version >= '3.12' and python_version < '3.14'",
     "jinja2>=3.1; python_version >= '3.12' and python_version < '3.14'",
+    # graphon -> unstructured -> numba: 0.62 is the last series with Intel macOS wheels. Newer ones compile
+    # llvmlite from source, which needs one exact LLVM version.
+    "numba<0.63; python_version >= '3.12' and python_version < '3.14' and sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 all-llm = ["pydantic-ai-slim[openai,google,anthropic]"]
 
 [project.scripts]
 difycult = "difycult.cli:main"
+
+[tool.uv]
+# Lock Intel macOS separately, so its numba cap doesn't downgrade the other platforms.
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sys_platform != 'darwin' or platform_machine != 'x86_64'",
+]
